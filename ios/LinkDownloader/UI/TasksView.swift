@@ -150,7 +150,7 @@ private struct VideoTaskCard: View {
                             }
                             if vm.cloud.loggedIn && vm.cloud.groups["task:\(task.id)"] == nil {
                                 OutlineButton("云盘", icon: "cloud_up") {
-                                    vm.cloud.uploadTask(task)
+                                    vm.cloud.uploadTask(task, manual: true)
                                 }
                             } else if vm.cloud.groups["task:\(task.id)"]?.state == "failed" {
                                 OutlineButton("重传", icon: "refresh", color: P.err) {

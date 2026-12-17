@@ -33,6 +33,8 @@ final class CloudModel: ObservableObject {
     private var flagged: Set<String>
     private var announced: Set<String> = []
     private var poller: Task<Void, Never>?
+    /// 轮询进行中又有新上传入队时置位，循环退出前会再查一次，避免漏掉新任务。
+    private var repollRequested = false
 
     var uploadOnDownload: Bool { wanted }
 
@@ -118,8 +120,12 @@ final class CloudModel: ObservableObject {
     func login() {
         guard !busy else { return }
         busy = true
+        // 登录会跳到 Safari 授权，App 进后台；申请一段后台时间，
+        // 让 App 内的本地回环服务器在授权完成时还能收到回跳。
+        let endBg = BackgroundKeeper.shared.beginTemporaryTask(name: "com.videodl.ios.gdrive-login")
         Task.detached(priority: .userInitiated) {
             let r = PyBridge.shared.cloudLogin()
+            endBg()
             let st = PyBridge.shared.cloudState()
             await MainActor.run {
                 self.busy = false
@@ -168,14 +174,17 @@ final class CloudModel: ObservableObject {
         }
     }
 
-    func uploadTask(_ task: DownloadTask) {
+    func uploadTask(_ task: DownloadTask, manual: Bool = false) {
         let localURL = task.savedURL ?? task.savedRef.flatMap { StorageManager.resolveURL($0) }
-        guard let url = localURL, FileManager.default.fileExists(atPath: url.path) else { return }
+        guard let url = localURL, FileManager.default.fileExists(atPath: url.path) else {
+            if manual { vm?.toast("找不到本地文件") }
+            return
+        }
         let platform = task.platform
         let title = task.title
         let keep = keepLocal
         let group = "task:\(task.id)"
-        enqueue(group: group, title: title, manual: false) {
+        enqueue(group: group, title: title, manual: manual) {
             PyBridge.shared.cloudAddVideo(
                 path: url.path,
                 platform: platform,
@@ -261,11 +270,16 @@ final class CloudModel: ObservableObject {
     }
 
     private func startPolling() {
-        if poller != nil { return }
+        if poller != nil {
+            repollRequested = true
+            return
+        }
+        repollRequested = false
         poller = Task { [weak self] in
             guard let self else { return }
             defer { self.poller = nil }
             while !Task.isCancelled {
+                self.repollRequested = false
                 let o = await Task.detached(priority: .utility) {
                     PyBridge.shared.cloudSummary()
                 }.value
@@ -297,6 +311,8 @@ final class CloudModel: ObservableObject {
                     }
                 }
                 if pending == 0 {
+                    // 这一轮查询期间又有新上传入队：立刻再查一次，别提前结束。
+                    if self.repollRequested { continue }
                     BackgroundKeeper.shared.updateActiveState(
                         hasActiveWork: DownloadRepo.shared.activeCount > 0 || PanEngine.shared.activeCount > 0,
                         keepAwake: DownloadRepo.shared.activeCount > 0 || PanEngine.shared.activeCount > 0

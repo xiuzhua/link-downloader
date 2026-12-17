@@ -2,7 +2,7 @@ name: iOS IPA 构建
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: [main, "feat/**", "feat-*", "fix/**"]
     tags: ["v*"]
   pull_request:
     branches: [main]

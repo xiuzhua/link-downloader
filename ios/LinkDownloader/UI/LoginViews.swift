@@ -218,7 +218,14 @@ struct SiteLoginSheet: View {
     let onSuccess: () -> Void
     let onDismiss: () -> Void
 
-    @State private var status: String = "请在下方页面登录，完成后点右上角「保存」"
+    private var defaultStatus: String {
+        if site.key == SiteLoginTarget.yuanbao.key {
+            return "微信不在网页上放视频号的视频，要借腾讯元宝的网页来解析。用微信、QQ 或手机号登录一次，登录好会自动保存"
+        }
+        return "请在下方页面登录，登录好会自动保存；没有反应就点右上角「保存」"
+    }
+
+    @State private var status: String = ""
     @State private var saving: Bool = false
     @State private var triggerSaveSeq: Int = 0
 
@@ -228,7 +235,7 @@ struct SiteLoginSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Text(status)
+                Text(status.isEmpty ? defaultStatus : status)
                     .font(typo.sans(12))
                     .foregroundColor(P.text3)
                     .padding(.horizontal, 16)
@@ -350,9 +357,35 @@ private struct SiteCookieWebView: UIViewRepresentable {
         cfg.allowsInlineMediaPlayback = true
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.customUserAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        wv.load(URLRequest(url: initialURL))
-        context.coordinator.store = wv.configuration.websiteDataStore.httpCookieStore
-        context.coordinator.startAutoDetect()
+        let store = wv.configuration.websiteDataStore.httpCookieStore
+        let coord = context.coordinator
+        let url = initialURL
+        coord.store = store
+        guard site.again else {
+            wv.load(URLRequest(url: url))
+            coord.startAutoDetect()
+            return wv
+        }
+        // 重新登录：先删掉这个网站留在内置浏览器里的旧 Cookie。不然过期的登录 Cookie 还在，
+        // 一打开就被自动检测当成「已登录」保存，登录页一闪就关了（视频号的元宝登录过期后就是这样）
+        let domains = site.domains
+        store.getAllCookies { cookies in
+            let old = cookies.filter { c in
+                let dom = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                return domains.contains { dom == $0 || dom.hasSuffix(".\($0)") }
+            }
+            let group = DispatchGroup()
+            for c in old {
+                group.enter()
+                store.delete(c) { group.leave() }
+            }
+            group.notify(queue: .main) { [weak wv] in
+                // 页面已经关掉就别再开自动检测（否则计时器没人停）
+                guard let wv else { return }
+                wv.load(URLRequest(url: url))
+                coord.startAutoDetect()
+            }
+        }
         return wv
     }
 
@@ -480,7 +513,7 @@ struct CookieManagerSheet: View {
                             SettingsRow(
                                 icon: "globe",
                                 title: target.name,
-                                subtitle: "在内置浏览器登录并加密保存到 Keychain",
+                                subtitle: target.use.isEmpty ? "在内置浏览器登录并加密保存到 Keychain" : "\(target.use) · 在内置浏览器登录并加密保存到 Keychain",
                                 divider: idx < SiteLoginTarget.presets.count - 1,
                                 onClick: {
                                     onDismiss()

@@ -1,6 +1,9 @@
 import SwiftUI
 import UIKit
 
+/// 提醒用的颜色（主题里没有 warn）
+private let panWarnColor = Color(hex: 0xD9822B)
+
 private func batchStatusInfo(_ st: BatchStats, alive: Bool) -> (String, String) {
     if st.total == 0 {
         return (alive ? "任务已删除" : "等待中", "muted")
@@ -84,11 +87,14 @@ struct PanShareCard: View {
                     .padding(.vertical, 6)
 
                 case "password":
+                    Text(share.pwdWrong ? "\(share.pwdLabel)不对，请重新输入" : "这个分享需要\(share.pwdLabel)")
+                        .font(typo.sans(13))
+                        .foregroundColor(share.pwdWrong ? P.err : P.text3)
                     if !share.error.isEmpty {
                         Text(share.error).font(typo.sans(13)).foregroundColor(P.err)
                     }
                     HStack(spacing: 8) {
-                        TextField("输入提取码", text: $passCode)
+                        TextField(share.pwdLabel, text: $passCode)
                             .textFieldStyle(.plain)
                             .font(typo.sans(14))
                             .padding(.horizontal, 12)
@@ -153,20 +159,25 @@ struct PanShareCard: View {
 
     @ViewBuilder
     private var listBody: some View {
+        // downloadNote：暂时不能下载（如还没登录 / 登录失效），登录后就能下
         if !share.note.isEmpty {
-            HStack(spacing: 8) {
-                Text(share.note)
-                    .font(typo.sans(12.5))
-                    .foregroundColor(P.err)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 8) {
+                HStack(alignment: .top, spacing: 6) {
+                    LIcon("alert", tint: panWarnColor, size: 15)
+                        .padding(.top, 1)
+                    Text(share.note)
+                        .font(typo.sans(12.5))
+                        .foregroundColor(P.text2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if PAN_LOGIN_PROVIDERS.contains(share.provider) {
-                    OutlineButton("登录", color: P.accent) {
+                    PrimaryButton(PAN_BROWSER_LOGIN.contains(share.provider) ? "登录 \(share.providerName)" : "扫码登录\(share.providerName)", icon: "user") {
                         vm.pan.startLogin(share.provider)
                     }
                 }
             }
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 10).fill(P.err.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 10).fill(panWarnColor.opacity(0.08)))
         }
 
         // Search & quick selection controls
@@ -234,6 +245,26 @@ struct PanShareCard: View {
             }
         }
         .padding(.vertical, 2)
+
+        // 下载前的提醒（会先临时转存到你的网盘、空间够不够）：只是提醒，不挡下载
+        if share.note.isEmpty && !share.stage.isEmpty {
+            HStack(alignment: .top, spacing: 6) {
+                LIcon(share.stageWarn ? "alert" : "info", tint: share.stageWarn ? panWarnColor : P.text3, size: 15)
+                    .padding(.top, 1)
+                Text(share.stage)
+                    .font(typo.sans(12.5))
+                    .foregroundColor(share.stageWarn ? P.text2 : P.text3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if share.stageLogin && PAN_LOGIN_PROVIDERS.contains(share.provider) {
+                HStack {
+                    Spacer()
+                    OutlineButton("登录 \(share.providerName)", icon: "user") {
+                        vm.pan.startLogin(share.provider)
+                    }
+                }
+            }
+        }
 
         HStack(spacing: 8) {
             if share.adding {

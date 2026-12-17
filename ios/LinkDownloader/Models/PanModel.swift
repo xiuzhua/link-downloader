@@ -46,7 +46,10 @@ final class PanNode: ObservableObject, Identifiable {
     @Published var loaded: Bool = false
     @Published var loading: Bool = false
     @Published var loadNote: String = ""
-    @Published var state: TriState = .off
+    /// 和 Android 一样默认全部勾上
+    @Published var state: TriState = .on
+    /// 还没读出来的内容算不算勾选：最后一次整个勾上 / 取消这个文件夹时的状态（文件夹读到一半时用）
+    var restState: TriState = .on
     @Published var nameOpen: Bool = false
     @Published var nameCut: Bool = false
 
@@ -76,7 +79,16 @@ final class PanShare: ObservableObject, Identifiable {
     @Published var title: String = ""
     @Published var session: String = ""
     @Published var error: String = ""
+    /// 引擎的 downloadNote：不为空表示暂时不能下载及原因（如需要登录）
     @Published var note: String = ""
+    /// 下载前的提醒（stageNote）：会先临时转存到你的网盘、还剩多少空间。只是提醒，不挡下载
+    @Published var stage: String = ""
+    /// 有文件放不下 / 下不全
+    @Published var stageWarn: Bool = false
+    /// 登录以后就能下（旁边放登录按钮）
+    @Published var stageLogin: Bool = false
+    @Published var pwdLabel: String = "提取码"
+    @Published var pwdWrong: Bool = false
     @Published var code: String
     @Published var roots: [PanNode] = []
     @Published var query: String = ""
@@ -90,8 +102,15 @@ final class PanShare: ObservableObject, Identifiable {
     var autoOpen: [PanNode] = []
     var reqId: Int64 = 0
     var treeReqId: Int64 = 0
+    var stageSeq: Int = 0
+
+    var linkId: String { (detected["id"] as? String) ?? "" }
+    var key: String { PanModel.linkKey(detected) }
 
     var q: String { query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    /// 文件树（PanNode）里的勾选 / 展开 / 子项变了：卡片只观察 PanShare，要通知它重新算可见行、已选数和下载按钮
+    func touch() { objectWillChange.send() }
 
     var shareUrl: String {
         (detected["url"] as? String) ?? (detected["raw"] as? String) ?? ""
@@ -268,35 +287,49 @@ final class PanModel: ObservableObject {
         let prevAdd = eng.onAddProgress
         eng.onAddProgress = { [weak self] data in
             prevAdd?(data)
-            let o = data
-            let sid = (o["sessionId"] as? String) ?? ""
-            let msg = (o["message"] as? String) ?? (o["phase"] as? String) ?? ""
+            // Go AddProgress：{sessionId, folders, files}
+            let sid = (data["sessionId"] as? String) ?? ""
+            let folders = (data["folders"] as? NSNumber)?.intValue ?? 0
+            let files = (data["files"] as? NSNumber)?.intValue ?? 0
             Task { @MainActor in
-                guard let s = self?.shares.first(where: { $0.session == sid }), !msg.isEmpty else { return }
-                s.addNote = msg
+                guard let self, !sid.isEmpty else { return }
+                if let s = self.shares.first(where: { $0.adding && $0.session == sid }) {
+                    s.addNote = "正在读取文件夹：已读 \(folders) 个，找到 \(files) 个文件"
+                }
+                if let s = self.shares.first(where: { $0.treeLoading && $0.session == sid }) {      // 搜索时读取全部文件夹
+                    s.treeNote = "正在读取文件夹：已读 \(folders) 个…"
+                }
             }
         }
 
         let prevList = eng.onListProgress
         eng.onListProgress = { [weak self] data in
             prevList?(data)
-            let o = data
-            let sid = (o["sessionId"] as? String) ?? ""
-            let dirId = (o["dirId"] as? String) ?? ""
-            let msg = (o["message"] as? String) ?? ""
+            // Go ListProgress：{sessionId, dirId, loaded, total, entries(只有第一次带第一页)}
+            let sid = (data["sessionId"] as? String) ?? ""
+            let dirId = (data["dirId"] as? String) ?? ""
+            let loaded = (data["loaded"] as? NSNumber)?.intValue ?? 0
+            let total = (data["total"] as? NSNumber)?.intValue ?? 0
+            let entries = data["entries"] as? [[String: Any]]
             Task { @MainActor in
-                guard let s = self?.shares.first(where: { $0.session == sid }) else { return }
-                if !dirId.isEmpty {
-                    self?.findNode(s.roots, id: dirId)?.loadNote = msg
-                } else if !msg.isEmpty {
-                    s.treeNote = msg
-                }
+                self?.onListProgress(sid: sid, dirId: dirId, loaded: loaded, total: total, entries: entries)
             }
         }
 
         if eng.alive {
             onEngineReady()
         }
+    }
+
+    /// 大文件夹（几千个文件）要分很多页读：第一页一到就先显示出来，之后在文件夹那一行显示读到了多少
+    private func onListProgress(sid: String, dirId: String, loaded: Int, total: Int, entries: [[String: Any]]?) {
+        guard !sid.isEmpty, let s = shares.first(where: { !$0.session.isEmpty && $0.session == sid }),
+              let n = findNode(s.roots, id: dirId) else { return }
+        if !n.loading || n.loaded { return }
+        n.loadNote = total > 0 ? "读取中 \(loaded)/\(total)" : "读取中 \(loaded) 项"
+        guard let arr = entries, n.children.isEmpty else { return }
+        n.children = arr.map { makeChild(parent: n, entry: $0) }
+        s.touch()
     }
 
     private func onEngineReady() {
@@ -312,7 +345,36 @@ final class PanModel: ObservableObject {
               let arr = try? JSONDecoder().decode([PanBatch].self, from: data) else {
             return
         }
-        batches = arr
+        // 旧版本存下的重复编号（同一毫秒加进来的几批）：换成不重复的，不然列表 id 重复
+        var top = arr.map(\.id).max() ?? 0
+        var seen = Set<Int64>()
+        var out: [PanBatch] = []
+        var changed = false
+        for b in arr {
+            if seen.contains(b.id) {
+                changed = true
+                top += 1
+                out.append(PanBatch(id: top, provider: b.provider, title: b.title, url: b.url, saveDir: b.saveDir,
+                                    taskIds: b.taskIds, ts: b.ts, state: b.state))
+                seen.insert(top)
+            } else {
+                out.append(b)
+                seen.insert(b.id)
+            }
+        }
+        batches = out
+        if changed { saveBatches() }
+    }
+
+    /// 新的一批的编号。不能直接用当前时间：「全部下载」时好几批会在同一毫秒加进来，编号一样（和 Android newBatchId 一样）
+    func newBatchId() -> Int64 {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        return max(nowMs, (batches.map(\.id).max() ?? 0) + 1)
+    }
+
+    /// 一个分享的编号（判断是不是已经在列表里）
+    static func linkKey(_ link: [String: Any]) -> String {
+        "\((link["provider"] as? String) ?? ""):\((link["id"] as? String) ?? "")"
     }
 
     func saveBatches() {
@@ -328,32 +390,54 @@ final class PanModel: ObservableObject {
 
     func addDetected(_ list: [[String: Any]]) -> Int {
         var added = 0
+        var again = 0
         for d in list {
             let url = (d["url"] as? String) ?? (d["raw"] as? String) ?? ""
             if url.isEmpty { continue }
-            if shares.contains(where: { $0.shareUrl == url }) { continue }
+            let key = PanModel.linkKey(d)
+            let hasId = !((d["id"] as? String) ?? "").isEmpty
+            if let old = shares.first(where: { (hasId && $0.key == key) || $0.shareUrl == url }) {
+                // 上次没打开的（出错 / 要提取码）再打开一次
+                if old.state == "error" || old.state == "password" {
+                    let pwd = (d["pwd"] as? String) ?? ""
+                    open(old, withCode: pwd.isEmpty ? nil : pwd)
+                    again += 1
+                }
+                continue
+            }
             let share = PanShare(detected: d)
-            shares.insert(share, at: 0)
+            shares.insert(share, at: added)
             added += 1
             open(share)
         }
-        return added
+        return added + again
     }
 
     func open(_ s: PanShare, withCode newCode: String? = nil) {
         if let newCode { s.code = newCode }
-        if !PanEngine.shared.alive {
-            s.state = "opening"
-            s.error = ""
-            return
+        if s.reqId != 0 {
+            PanEngine.shared.cancel(requestId: s.reqId)
+            s.reqId = 0
         }
-        if s.reqId != 0 { PanEngine.shared.cancel(requestId: s.reqId) }
+        if s.treeReqId != 0 {
+            PanEngine.shared.cancel(requestId: s.treeReqId)
+            s.treeReqId = 0
+        }
+        s.treeLoading = false
         s.state = "opening"
         s.error = ""
-        s.note = ""
-        s.query = ""
-        s.treeAsked.removeAll()
-        s.autoOpen.removeAll()
+        s.stageSeq += 1
+        s.stage = ""
+        s.stageWarn = false
+        s.stageLogin = false
+        if !PanEngine.shared.alive {
+            return
+        }
+        // 上一次的解析结果不要了：告诉引擎丢掉
+        if !s.session.isEmpty {
+            PanEngine.shared.call("closeShare", params: ["sessionId": s.session])
+            s.session = ""
+        }
 
         var params: [String: Any] = ["link": s.detected]
         if !s.code.isEmpty { params["pwd"] = s.code }
@@ -362,84 +446,105 @@ final class PanModel: ObservableObject {
             guard let self, let s else { return }
             s.reqId = 0
             if !err.isEmpty {
-                let lower = err.lowercased()
-                if err.contains("提取码") || err.contains("密码") || lower.contains("password") {
-                    s.state = "password"
-                    s.error = err
-                } else if err.contains("登录") {
+                if err.contains("登录") {
                     s.state = "login"
-                    s.error = err
                 } else {
                     s.state = "error"
-                    s.error = err
                 }
+                s.error = err
                 return
             }
             guard let o = res as? [String: Any] else {
                 s.state = "error"
-                s.error = "返回数据格式无效"
+                s.error = "打开分享失败"
                 return
             }
-            s.session = (o["sessionId"] as? String) ?? ""
-            let title = (o["title"] as? String) ?? ""
-            if !title.isEmpty { s.title = title }
-            s.note = (o["note"] as? String) ?? ""
-
+            // Go OpenResult：{sessionId, provider, providerName, title, entries, needPassword, passwordLabel, wrongPassword, downloadNote}
             if (o["needPassword"] as? Bool) == true {
                 s.state = "password"
-                s.error = (o["error"] as? String) ?? "需要提取码"
-                return
-            }
-            if (o["needLogin"] as? Bool) == true {
-                s.state = "login"
-                s.error = (o["error"] as? String) ?? "需要先登录\(s.providerName)"
+                let label = (o["passwordLabel"] as? String) ?? ""
+                s.pwdLabel = label.isEmpty ? "提取码" : label
+                s.pwdWrong = (o["wrongPassword"] as? Bool) ?? false
+                s.error = ""
                 return
             }
 
-            let items = (o["root"] as? [[String: Any]])
-                ?? (o["items"] as? [[String: Any]])
-                ?? []
+            s.session = (o["sessionId"] as? String) ?? ""
+            s.note = (o["downloadNote"] as? String) ?? ""
+            s.pwdWrong = false
+            let items = (o["entries"] as? [[String: Any]]) ?? []
             s.roots = items.map { PanNode(entry: $0, depth: 0, parent: nil) }
-            // Single non-dir file auto-selected if only one root item
-            if s.roots.count == 1 && !s.roots[0].isDir {
-                s.roots[0].state = .on
+            s.query = ""
+            s.treeNote = ""
+            s.treeAsked.removeAll()
+            s.autoOpen.removeAll()
+            let title = (o["title"] as? String) ?? ""
+            if !title.isEmpty {
+                s.title = title
+            } else if let first = s.roots.first {
+                s.title = first.name
             }
             s.state = "list"
+            self.recordParse(s)
+            self.askStage(s)
+        }
+    }
 
-            if let pkey = (o["shareKey"] as? String) ?? (o["key"] as? String), !pkey.isEmpty {
-                let info = "\(s.roots.count) 项"
-                DispatchQueue.global(qos: .utility).async {
-                    _ = PyBridge.shared.parseAdd(
-                        kind: "pan",
-                        pkey: "pan:\(s.provider):\(pkey)",
-                        title: s.title,
-                        platform: s.providerName,
-                        uploader: "",
-                        url: s.shareUrl,
-                        info: info,
-                        count: s.roots.count,
-                        size: 0
-                    )
-                    Task { @MainActor in
-                        self.vm?.afterParseRecorded()
-                    }
-                }
+    /// 分享打开成功：记一条解析记录（历史记录页 + 网盘分区，以后点一下就能重新解析）
+    private func recordParse(_ s: PanShare) {
+        let linkId = s.linkId
+        if linkId.isEmpty { return }
+        let files = s.roots.filter { !$0.isDir }
+        let dirs = s.roots.count - files.count
+        let size = files.reduce(Int64(0)) { $0 + max(0, $1.size) }
+        var bits: [String] = []
+        if dirs > 0 { bits.append("\(dirs) 个文件夹") }
+        if !files.isEmpty { bits.append("\(files.count) 个文件") }
+        if size > 0 { bits.append(fmtSize(size)) }
+        let info = bits.joined(separator: " · ")
+        let pkey = "pan:\(s.provider):\(linkId)"
+        let title = s.title
+        let platform = s.providerName
+        let url = s.shareUrl
+        let count = s.roots.count
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            _ = PyBridge.shared.parseAdd(
+                kind: "pan",
+                pkey: pkey,
+                title: title,
+                platform: platform,
+                uploader: "",
+                url: url,
+                info: info,
+                count: count,
+                size: size
+            )
+            Task { @MainActor in
+                self?.vm?.afterParseRecorded()
             }
         }
     }
 
-    func remove(_ s: PanShare) {
+    private func closeShare(_ s: PanShare) {
         if s.reqId != 0 { PanEngine.shared.cancel(requestId: s.reqId) }
         if s.treeReqId != 0 { PanEngine.shared.cancel(requestId: s.treeReqId) }
+        s.reqId = 0
+        s.treeReqId = 0
+        s.stageSeq += 1
+        if !s.session.isEmpty {
+            PanEngine.shared.call("closeShare", params: ["sessionId": s.session])
+            s.session = ""
+        }
+    }
+
+    func remove(_ s: PanShare) {
+        closeShare(s)
         shares.removeAll { $0.id == s.id }
         vm?.onCardsEmptyCheck()
     }
 
     func clear() {
-        shares.forEach {
-            if $0.reqId != 0 { PanEngine.shared.cancel(requestId: $0.reqId) }
-            if $0.treeReqId != 0 { PanEngine.shared.cancel(requestId: $0.treeReqId) }
-        }
+        shares.forEach { closeShare($0) }
         shares.removeAll()
     }
 
@@ -455,7 +560,8 @@ final class PanModel: ObservableObject {
 
     private func makeChild(parent: PanNode, entry: [String: Any]) -> PanNode {
         let child = PanNode(entry: entry, depth: parent.depth + 1, parent: parent)
-        if parent.state == .on { child.state = .on }
+        child.state = parent.restState
+        child.restState = parent.restState
         return child
     }
 
@@ -463,11 +569,15 @@ final class PanModel: ObservableObject {
         let next: TriState = (n.state == .on) ? .off : .on
         setDown(n, next)
         updateUp(n.parent)
-        if let share { updateStageNote(share) }
+        if let share {
+            share.touch()
+            askStage(share)
+        }
     }
 
     private func setDown(_ n: PanNode, _ st: TriState) {
         n.state = st
+        n.restState = st
         for c in n.children {
             setDown(c, st)
         }
@@ -491,28 +601,37 @@ final class PanModel: ObservableObject {
 
     func expand(_ s: PanShare, _ n: PanNode) {
         guard n.isDir else { return }
-        if n.expanded {
-            n.expanded = false
-            return
-        }
-        n.expanded = true
-        if n.loaded || n.loading || s.session.isEmpty { return }
+        n.expanded.toggle()
+        s.touch()
+        if !n.expanded || n.loaded || n.loading || s.session.isEmpty { return }
         n.loading = true
-        n.loadNote = "读取中…"
+        n.loadNote = ""
         _ = PanEngine.shared.call("listDir", params: ["sessionId": s.session, "dirId": n.id]) { [weak self, weak s, weak n] res, err in
             guard let self, let s, let n else { return }
             n.loading = false
             n.loadNote = ""
             if !err.isEmpty {
-                self.vm?.toast("打开文件夹失败：\(err)")
+                n.expanded = false
+                n.children = []
+                if n.state == .indeterminate { n.state = n.restState }
+                s.touch()
+                self.vm?.toast("读取文件夹失败：\(err)")
+                if err.contains("过期") { self.open(s) }
                 return
             }
-            let items: [[String: Any]] = (res as? [[String: Any]])
-                ?? ((res as? [String: Any])?["items"] as? [[String: Any]])
-                ?? []
             n.loaded = true
-            n.children = items.map { self.makeChild(parent: n, entry: $0) }
+            // 大文件夹先显示了第一页（见 onListProgress）：那些行原样留着（勾选、展开都不变），后面的接上
+            let items: [[String: Any]] = (res as? [[String: Any]]) ?? []
+            var old: [String: PanNode] = [:]
+            for c in n.children where old[c.id] == nil { old[c.id] = c }
+            n.children = items.map { (e: [String: Any]) -> PanNode in
+                if let id = e["id"] as? String, let keep = old[id] { return keep }
+                return self.makeChild(parent: n, entry: e)
+            }
+            if !old.isEmpty { self.updateUp(n) }
             if !s.q.isEmpty { self.openHits(s) }
+            s.touch()
+            self.askStage(s)
         }
     }
 
@@ -526,21 +645,55 @@ final class PanModel: ObservableObject {
                 updateUp($0.parent)
             }
         }
-        updateStageNote(s)
+        s.touch()
+        askStage(s)
     }
 
-    func updateStageNote(_ s: PanShare) {
-        guard !s.session.isEmpty, PAN_STAGE_PROVIDERS.contains(s.provider) else { return }
-        let items = picked(s)
-        let sizes = items.filter { !$0.isDir }.map { max(0, $0.size) }
-        let folders = items.filter(\.isDir).count
-        _ = PanEngine.shared.call("stageNote", params: [
-            "sessionId": s.session,
-            "sizes": sizes,
-            "folders": folders,
-        ]) { [weak s] res, _ in
-            guard let s, let o = res as? [String: Any] else { return }
-            s.note = (o["text"] as? String) ?? ""
+    /// 勾选的文件各有多大（点开过的文件夹连里面的一起算），以及几个文件夹没读过、不知道里面多大
+    func pickedSizes(_ s: PanShare) -> (sizes: [Int64], unknown: Int) {
+        var sizes: [Int64] = []
+        var unknown = 0
+        func walk(_ list: [PanNode]) {
+            for n in list {
+                if n.state == .off { continue }
+                if !n.isDir {
+                    sizes.append(max(0, n.size))
+                    continue
+                }
+                if !n.loaded { unknown += 1 }
+                walk(n.children)
+            }
+        }
+        walk(s.roots)
+        return (sizes, unknown)
+    }
+
+    /// 问引擎：勾选的这些要不要先转存到自己网盘、空间够不够（文字由引擎写）。只是提醒，不挡下载。
+    /// 连着勾好几个时只问最后一次；回来晚了的旧结果不要（stageSeq）
+    func askStage(_ s: PanShare) {
+        s.stageSeq += 1
+        let seq = s.stageSeq
+        guard s.state == "list", !s.session.isEmpty, PAN_STAGE_PROVIDERS.contains(s.provider), s.note.isEmpty else {
+            s.stage = ""
+            s.stageWarn = false
+            s.stageLogin = false
+            return
+        }
+        Task { @MainActor [weak self, weak s] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self, let s, seq == s.stageSeq, !s.session.isEmpty else { return }
+            let want = self.pickedSizes(s)
+            _ = PanEngine.shared.call("stageNote", params: [
+                "sessionId": s.session,
+                "sizes": want.sizes,
+                "folders": want.unknown,
+            ]) { [weak s] res, _ in
+                guard let s, seq == s.stageSeq else { return }
+                let o = res as? [String: Any]
+                s.stage = (o?["text"] as? String) ?? ""
+                s.stageWarn = (o?["warn"] as? Bool) ?? false
+                s.stageLogin = (o?["login"] as? Bool) ?? false
+            }
         }
     }
 
@@ -578,6 +731,8 @@ final class PanModel: ObservableObject {
                 else if failed > 0 { s.treeNote = "\(failed) 个文件夹没读出来" }
                 else { s.treeNote = "" }
                 if !s.q.isEmpty { self.openHits(s) }
+                s.touch()
+                self.askStage(s)
             }
         }
         openHits(s)
@@ -654,6 +809,8 @@ final class PanModel: ObservableObject {
             setDown($0, .on)
             updateUp($0.parent)
         }
+        s.touch()
+        askStage(s)
     }
 
     func picked(_ s: PanShare) -> [PanNode] {
@@ -786,7 +943,7 @@ final class PanModel: ObservableObject {
             }
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let batch = PanBatch(
-                id: nowMs,
+                id: self.newBatchId(),
                 provider: s.provider,
                 title: title,
                 url: s.shareUrl,
@@ -953,13 +1110,15 @@ final class PanModel: ObservableObject {
     }
 
     private func recheckShares(provider: String) {
-        shares.filter { $0.provider == provider && $0.state == "list" }.forEach { s in
+        // 因为没登录而打不开的卡片：登录状态变了就重新打开
+        shares.filter { $0.provider == provider && $0.state == "login" && $0.reqId == 0 }.forEach { open($0) }
+        shares.filter { $0.provider == provider && $0.state == "list" && !$0.session.isEmpty }.forEach { s in
             _ = PanEngine.shared.call("downloadNote", params: ["sessionId": s.session]) { [weak self, weak s] res, err in
                 guard let self, let s else { return }
                 if !err.isEmpty { self.open(s) }
                 else {
-                    s.note = (res as? String) ?? ""
-                    self.updateStageNote(s)
+                    s.note = (res as? String) ?? ""      // 不为空表示暂时不能下载（如还没登录）
+                    self.askStage(s)                       // 登录状态变了：转存提醒重新问
                 }
             }
         }

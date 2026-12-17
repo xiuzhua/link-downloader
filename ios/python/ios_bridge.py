@@ -83,6 +83,7 @@ def init(files_dir, cache_dir):
     # 导入的登录信息（如 YouTube cookies）放在 App 私有目录，解析核心自动读取
     core.COOKIE_DIR = os.path.join(files_dir, 'cookies')
     os.makedirs(core.COOKIE_DIR, exist_ok=True)
+    _migrate_cookie_names(core.COOKIE_DIR)
     _use_ios_error_hints()
     _wire_page_fetcher()
     _history = History(os.path.join(files_dir, 'history.db'))
@@ -181,7 +182,9 @@ def set_codec_pref(pref):
 
 
 def _is_aac(a):
-    return (a.get('acodec') or '').lower().startswith('mp4a') or a.get('ext') == 'm4a'
+    c = (a.get('acodec') or '').lower()
+    # 没写编码的（HLS 里单独放的声音）当成 AAC：绝大多数都是（和 Android 一样）
+    return c.startswith('mp4a') or a.get('ext') == 'm4a' or (not c and _core._is_audio(a))
 
 
 def _media_container_for(fam, w, h, fps, hdr):
@@ -417,7 +420,7 @@ def _playlist_result(raw_info, url, s, logger):
             first_error = first_error or r
         else:
             videos.append(r)
-    col = collection.from_playlist({'title': raw_info.get('title'), 'entries': refs}) if refs else None
+    col = collection.from_playlist(dict(raw_info, entries=refs)) if refs else None
     if col:
         col['platform'] = _core.platform_name(raw_info)
         _list_record(col, url)
@@ -849,13 +852,14 @@ def _download_gallery(info, opt, out_dir, callback, pick=None):
 
     from yt_dlp.utils import sanitize_filename
     core = _core
-    jobs = core.gallery_files(info, opt.format in ('gallery+live', 'gallery+motion'), pick=pick)
+    jobs = core.gallery_files(info, opt.format in ('gallery+live', 'gallery+motion'), pick, _codec_pref)
     if not jobs:
         raise RuntimeError('这个图文里没有找到图片')
     title = info.get('title') or info.get('id') or 'image'
     short = sanitize_filename(title)[:40].strip(' .') or 'image'
-    width = max(2, len(str(len(info.get('vd_gallery') or []) or len(jobs))))
-    paths = [os.path.join(out_dir, f'{short}.{ext}' if len(jobs) == 1 else f'{short}_{i:0{width}d}.{ext}')
+    total = len(info.get('vd_gallery') or []) or len(jobs)
+    width = max(2, len(str(total)))
+    paths = [os.path.join(out_dir, f'{short}.{ext}' if len(jobs) == 1 and total == 1 else f'{short}_{i:0{width}d}.{ext}')
              for i, _u, _h, ext, _live in jobs]
     n = len(jobs)
     lock = threading.Lock()
@@ -1519,6 +1523,23 @@ def _site_of(domain):
 
 def _site_label(site):
     return _SITE_NAMES.get(site, site)
+
+
+# 旧版 App 内网站登录按简称保存（twitter.bin…）；现在按主域名保存（x.com.bin…），core.login_saved(主域名) 才找得到
+_OLD_COOKIE_NAMES = {'twitter': 'x.com', 'douyin': 'douyin.com', 'tiktok': 'tiktok.com', 'instagram': 'instagram.com',
+                     'xiaohongshu': 'xiaohongshu.com', 'kuaishou': 'kuaishou.com', 'youtube': 'youtube.com'}
+
+
+def _migrate_cookie_names(folder):
+    """一次性把旧名字的登录信息改成主域名；新名字已经有了的不动（旧的留着，照样会被读到）。"""
+    for old, new in _OLD_COOKIE_NAMES.items():
+        src = os.path.join(folder, old + '.bin')
+        dst = os.path.join(folder, new + '.bin')
+        try:
+            if os.path.isfile(src) and not os.path.exists(dst):
+                os.replace(src, dst)
+        except OSError:
+            pass
 
 
 def _cookie_files():

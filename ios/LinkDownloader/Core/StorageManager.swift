@@ -146,11 +146,19 @@ enum StorageManager {
 
     static func trashFile(atPath path: String) -> Bool {
         let url = URL(fileURLWithPath: path)
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: url.path) else { return true }
+        // iOS 没有废纸篓，trashItem 基本都会抛错；失败时直接删除文件。
         do {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            try fm.trashItem(at: url, resultingItemURL: nil)
             return true
         } catch {
-            return false
+            do {
+                try fm.removeItem(at: url)
+                return true
+            } catch {
+                return !fm.fileExists(atPath: url.path)
+            }
         }
     }
 

@@ -97,9 +97,29 @@ struct VideoCardView: View {
                         vm.updateCoreNow(silent: false, retryItem: item)
                     }
                 }
-                if item.needLogin || item.explainAct == "login" {
-                    OutlineButton("去登录\(item.loginSite.isEmpty ? "" : " \(item.loginSite)")", icon: "user", color: P.accent) {
-                        openLoginHelper(siteHint: item.loginSite)
+                // 要登录才能看：login 第一次登录 / again 登录过期了 / maybe 不一定是登录的问题 / import 只能导入 cookies.txt
+                // （以前只认 login：视频号的元宝登录一过期就是 again，卡片上就没有按钮了）
+                let act = item.explainAct
+                if act == "import" {
+                    OutlineButton("怎么导入", icon: "user", color: P.accent) {
+                        vm.showCookieHelp = true
+                    }
+                } else if item.needLogin || act == "login" || act == "again" || act == "maybe" {
+                    let target = SiteLoginTarget.forLink(item.url, site: item.loginSite)
+                    let label: String = {
+                        if target?.key == SiteLoginTarget.yuanbao.key { return act == "again" ? "重新登录元宝" : "登录元宝" }
+                        if act == "maybe" { return "登录这个网站" }
+                        if act == "again" { return "重新登录" }
+                        return "去登录\(target.map { " \($0.name)" } ?? "")"
+                    }()
+                    if act == "maybe" {
+                        OutlineButton(label, icon: "user", color: P.accent) {
+                            openLoginHelper(siteHint: item.loginSite, again: false)
+                        }
+                    } else {
+                        PrimaryButton(label, icon: "user") {
+                            openLoginHelper(siteHint: item.loginSite, again: act == "again")
+                        }
                     }
                 }
                 if item.explainAct == "help" || !item.explainHelp.isEmpty {
@@ -407,13 +427,21 @@ struct VideoCardView: View {
         repo.tasks.first { $0.item.id == item.id && $0.optIndex == item.selected }
     }
 
-    private func openLoginHelper(siteHint: String) {
+    private func openLoginHelper(siteHint: String, again: Bool = false) {
         let lower = (siteHint + " " + item.platform + " " + item.url).lowercased()
         if lower.contains("bilibili") || lower.contains("b23") || lower.contains("b站") {
             vm.showBiliLogin = true
             return
         }
-        if let match = SiteLoginTarget.presets.first(where: { lower.contains($0.key) || lower.contains($0.name.lowercased()) }) {
+        // 先按主域名 / 链接找（视频号 → 腾讯元宝）；以前只拿 key 去字符串里找，元宝不在列表里就落到了 Cookie 管理页
+        var match = SiteLoginTarget.forLink(item.url, site: siteHint)
+            ?? SiteLoginTarget.presets.first(where: { t in
+                // key 现在是主域名（x.com…），直接拿去 contains 会误中 netflix.com / dropbox.com，只比较够长的前缀和名字
+                let stem = t.key.split(separator: ".").first.map(String.init) ?? t.key
+                return (stem.count >= 4 && lower.contains(stem)) || lower.contains(t.name.lowercased())
+            })
+        if match != nil {
+            match!.again = again
             vm.siteLoginTarget = match
         } else {
             vm.showCookieManager = true

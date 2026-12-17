@@ -655,8 +655,9 @@ enum MediaMuxer {
             if let fps = try? await vt.load(.nominalFrameRate), fps > 0 {
                 info["fps"] = (Double(fps) * 100).rounded() / 100.0
             }
+            // app/details.py 的 rate 是总码率，单位 bit/s（不是 kbps）：视频 + 音频加起来
             if let vrate = try? await vt.load(.estimatedDataRate), vrate > 0 {
-                info["rate"] = Int((vrate / 1000).rounded())
+                info["rate"] = Int(Double(vrate).rounded())
             }
             if let descs = try? await vt.load(.formatDescriptions), let desc = descs.first {
                 let subType = CMFormatDescriptionGetMediaSubType(desc)
@@ -699,8 +700,8 @@ enum MediaMuxer {
                     }
                 }
             }
-            if info["rate"] == nil, let arate = try? await at.load(.estimatedDataRate), arate > 0 {
-                info["rate"] = Int((arate / 1000).rounded())
+            if let arate = try? await at.load(.estimatedDataRate), arate > 0 {
+                info["rate"] = ((info["rate"] as? Int) ?? 0) + Int(Double(arate).rounded())
             }
         }
 

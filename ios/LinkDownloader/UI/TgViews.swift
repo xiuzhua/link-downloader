@@ -10,14 +10,6 @@ struct TgShareCard: View {
     @Environment(\.palette) private var P
     @Environment(\.typo) private var typo
 
-    private let tabs: [(String, String)] = [
-        ("video", "视频"),
-        ("audio", "音频"),
-        ("photo", "图片"),
-        ("file", "文件"),
-        ("post", "帖子"),
-    ]
-
     var body: some View {
         CardBox(padding: 14) {
             VStack(alignment: .leading, spacing: 10) {
@@ -93,24 +85,54 @@ struct TgShareCard: View {
 
     @ViewBuilder
     private var listBody: some View {
-        // Kind filter tabs
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(tabs, id: \.0) { k, title in
-                    let on = share.kind == k
-                    let cnt = share.counts[k]
-                    let label = cnt != nil && cnt! > 0 ? "\(title) \(cnt!)" : title
-                    Button {
-                        vm.tg.switchKind(share, kind: k)
-                    } label: {
-                        Text(label)
-                            .font(typo.sans(12.5, weight: on ? .medium : .regular))
-                            .foregroundColor(on ? P.accent : P.text2)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background(Capsule().fill(on ? P.tintAccent : P.subtle))
+        if !share.about.isEmpty {
+            Text(share.about)
+                .font(typo.sans(12))
+                .foregroundColor(P.text3)
+                .lineLimit(2)
+        }
+        if !share.postError.isEmpty {
+            Text("链接里的那条消息：\(share.postError)")
+                .font(typo.sans(13))
+                .foregroundColor(P.err)
+        }
+        // Bot not sent files yet / empty Saved Messages: tell the user what to do in Telegram first
+        if !share.note.isEmpty {
+            Text(share.note)
+                .font(typo.sans(13))
+                .foregroundColor(P.text2)
+                .lineSpacing(3)
+            OutlineButton("重新打开", icon: "refresh") { vm.tg.open(share) }
+        }
+
+        // Kind filter tabs ("post" only when the link pointed at a message with files)
+        let tabs = share.tabs()
+        if tabs.isEmpty {
+            if share.note.isEmpty {
+                Text("这里没有视频、音频或文件")
+                    .font(typo.sans(13))
+                    .foregroundColor(P.text3)
+            }
+        } else {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(tabs, id: \.self) { k in
+                        let on = share.kind == k
+                        let cnt = k == "post" ? (share.scans["post"]?.items.count ?? 0) : (share.counts[k] ?? 0)
+                        let title = TG_KIND_NAMES[k] ?? k
+                        let label = cnt > 0 ? "\(title) \(tgFmtCount(cnt))" : title
+                        Button {
+                            vm.tg.switchKind(share, kind: k)
+                        } label: {
+                            Text(label)
+                                .font(typo.sans(12.5, weight: on ? .medium : .regular))
+                                .foregroundColor(on ? P.accent : P.text2)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 5.5)
+                                .background(Capsule().fill(on ? P.tintAccent : P.subtle))
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -143,7 +165,7 @@ struct TgShareCard: View {
         let visible = share.visible()
         let picked = share.picked()
 
-        if share.scanning && visible.isEmpty {
+        if share.scanning && share.scanKind == share.kind && visible.isEmpty {
             HStack(spacing: 10) {
                 SparkView(size: 20, busy: true)
                 Text(share.scanProgress.isEmpty ? "正在扫描…" : share.scanProgress)
@@ -152,10 +174,17 @@ struct TgShareCard: View {
             }
             .padding(.vertical, 8)
         } else if visible.isEmpty {
-            Text(share.query.isEmpty ? "这个分类里还没有扫描到内容" : "没有找到匹配的结果")
-                .font(typo.sans(13))
-                .foregroundColor(P.text3)
-                .padding(.vertical, 8)
+            if !share.query.isEmpty {
+                Text("没有找到匹配的结果")
+                    .font(typo.sans(13))
+                    .foregroundColor(P.text3)
+                    .padding(.vertical, 8)
+            } else if share.kind != "post" && scan?.done == true {
+                Text("没有找到可以下载的\(TG_KIND_NAMES[share.kind] ?? "文件")")
+                    .font(typo.sans(13))
+                    .foregroundColor(P.text3)
+                    .padding(.vertical, 8)
+            }
         } else {
             VStack(spacing: 4) {
                 ForEach(Array(visible.prefix(limit))) { item in
@@ -172,28 +201,41 @@ struct TgShareCard: View {
             }
         }
 
-        // Scan more / Stop scan
-        if let scan {
+        // Scan: newest TG_BATCH first, then continue or scan everything left
+        if share.kind != "post" && (share.counts[share.kind] ?? 0) > 0 {
+            let total = (scan?.total ?? 0) > 0 ? (scan?.total ?? 0) : (share.counts[share.kind] ?? 0)
+            let loaded = scan?.loaded ?? 0
+            let left = max(0, total - loaded)
+            let done = scan?.done == true || (scan != nil && left == 0)
             HStack(spacing: 8) {
                 if share.scanning {
                     SparkView(size: 16, busy: true)
-                    Text(share.scanProgress.isEmpty ? "正在扫描…" : share.scanProgress)
+                    Text(share.scanProgress.isEmpty ? "正在扫描\(TG_KIND_NAMES[share.scanKind] ?? "")…" : share.scanProgress)
                         .font(typo.sans(12))
                         .foregroundColor(P.text3)
                     Spacer()
                     Button("停止") { vm.tg.stopScan(share) }
                         .font(typo.sans(12.5))
                         .foregroundColor(P.err)
-                } else if scan.hasMore {
-                    Text("已加载 \(scan.items.count) 个")
-                        .font(typo.sans(12))
-                        .foregroundColor(P.text3)
-                    Spacer()
-                    OutlineButton("继续加载", icon: "refresh") {
-                        vm.tg.scanMore(share)
+                } else if !done {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("已扫描 \(loaded) / \(total)（从最新的开始）")
+                            .font(typo.sans(12))
+                            .foregroundColor(P.text3)
+                        HStack(spacing: 8) {
+                            OutlineButton("继续扫描 \(left > 0 ? min(TG_BATCH, left) : TG_BATCH) 个", icon: "refresh") {
+                                vm.tg.scanMore(share)
+                            }
+                            if left > TG_BATCH {
+                                OutlineButton("全部（还有 \(left) 个）") {
+                                    vm.tg.scanAll(share)
+                                }
+                            }
+                        }
                     }
-                } else if scan.items.count > 0 {
-                    Text("已扫描全部 \(scan.items.count) 个")
+                    Spacer()
+                } else if loaded > 0 {
+                    Text("已扫描全部 \(loaded) 个")
                         .font(typo.sans(12))
                         .foregroundColor(P.text3)
                 }
@@ -305,16 +347,19 @@ private struct TgItemRow: View {
                     Label(item.open ? "收起说明文字" : "展开说明文字", systemImage: "doc.text")
                 }
             }
-            Button {
-                copyText(msgUrl)
-                vm.toast("已复制消息链接")
-            } label: {
-                Label("复制消息链接", systemImage: "doc.on.doc")
-            }
-            Button {
-                openWebURL(msgUrl)
-            } label: {
-                Label("在 Telegram 里打开", systemImage: "arrow.up.right.square")
+            // Bot chats and Saved Messages have no message links
+            if !msgUrl.isEmpty {
+                Button {
+                    copyText(msgUrl)
+                    vm.toast("已复制消息链接")
+                } label: {
+                    Label("复制消息链接", systemImage: "doc.on.doc")
+                }
+                Button {
+                    openWebURL(msgUrl)
+                } label: {
+                    Label("在 Telegram 里打开", systemImage: "arrow.up.right.square")
+                }
             }
         }
     }

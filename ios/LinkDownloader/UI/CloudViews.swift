@@ -193,8 +193,9 @@ struct CloudGuideSheet: View {
             }
         }
         .onAppear {
+            // guide() 是同步的 Python 调用，放到后台线程，避免卡住主线程。
             Task.detached(priority: .userInitiated) {
-                let g = await MainActor.run { vm.cloud.guide() }
+                let g = PyBridge.shared.cloudGuide()
                 await MainActor.run { guide = g }
             }
         }

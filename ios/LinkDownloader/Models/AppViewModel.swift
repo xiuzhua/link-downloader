@@ -189,57 +189,86 @@ struct SiteLoginTarget: Identifiable {
     let url: String
     let domains: [String]
     let cookieNames: [String]
+    /// 拿来做什么用（网站本身不是要下载的那个），登录页上说明一下
+    var use: String = ""
+    /// 「重新登录」：先清掉这个网站在内置浏览器里的旧 Cookie，免得过期的登录一打开就被当成「已登录」自动保存
+    var again: Bool = false
+
+    /// 微信视频号要借腾讯元宝的网页来解析（Python 端 extractors.WeixinChannelsIE，Cookie 名 hy_token）
+    static let yuanbao = SiteLoginTarget(
+        key: "tencent.com",
+        name: "腾讯元宝",
+        url: "https://yuanbao.tencent.com/",
+        domains: ["tencent.com"],
+        cookieNames: ["hy_token"],
+        use: "解析视频号用"
+    )
+
+    /// 卡片上「去登录」要登录哪个网站：先按 Python 给的主域名，再按链接
+    static func forLink(_ url: String, site: String) -> SiteLoginTarget? {
+        let lowerSite = site.lowercased()
+        if !lowerSite.isEmpty, let hit = presets.first(where: { $0.key == lowerSite || $0.domains.contains(lowerSite) }) {
+            return hit
+        }
+        let lowerUrl = url.lowercased()
+        if lowerUrl.contains("weixin.qq.com/sph/") || lowerUrl.contains("channels.weixin.qq.com") {
+            return yuanbao
+        }
+        guard let host = URL(string: url)?.host?.lowercased() else { return nil }
+        return presets.first { t in t.domains.contains { host == $0 || host.hasSuffix(".\($0)") } }
+    }
 
     static let presets: [SiteLoginTarget] = [
         SiteLoginTarget(
-            key: "youtube",
+            key: "youtube.com",
             name: "YouTube",
             url: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fm.youtube.com%2F",
             domains: ["youtube.com", "google.com"],
             cookieNames: ["SID", "HSID", "SSID", "SAPISID", "LOGIN_INFO"]
         ),
         SiteLoginTarget(
-            key: "twitter",
+            key: "x.com",
             name: "X (Twitter)",
             url: "https://x.com/i/flow/login",
             domains: ["x.com", "twitter.com"],
             cookieNames: ["auth_token", "ct0"]
         ),
         SiteLoginTarget(
-            key: "douyin",
+            key: "douyin.com",
             name: "抖音",
             url: "https://www.douyin.com/",
             domains: ["douyin.com"],
             cookieNames: ["sessionid", "sessionid_ss"]
         ),
         SiteLoginTarget(
-            key: "tiktok",
+            key: "tiktok.com",
             name: "TikTok",
             url: "https://www.tiktok.com/login",
             domains: ["tiktok.com"],
             cookieNames: ["sessionid", "sid_tt"]
         ),
         SiteLoginTarget(
-            key: "instagram",
+            key: "instagram.com",
             name: "Instagram",
             url: "https://www.instagram.com/accounts/login/",
             domains: ["instagram.com"],
             cookieNames: ["sessionid", "ds_user_id"]
         ),
         SiteLoginTarget(
-            key: "xiaohongshu",
+            key: "xiaohongshu.com",
             name: "小红书",
             url: "https://www.xiaohongshu.com/",
             domains: ["xiaohongshu.com"],
             cookieNames: ["web_session"]
         ),
         SiteLoginTarget(
-            key: "kuaishou",
+            key: "kuaishou.com",
             name: "快手",
             url: "https://www.kuaishou.com/",
             domains: ["kuaishou.com"],
             cookieNames: ["passToken", "userId"]
         ),
+        yuanbao,
     ]
 }
 
@@ -1436,7 +1465,12 @@ final class AppViewModel: ObservableObject {
             )
         }
 
-        let lockedLabels = (res["locked"] as? [String]) ?? []
+        // Python 给的是一个字符串（如「1080P高码率、4K」），旧代码按数组读，提示从来不显示
+        let lockedLabels: [String] = {
+            if let arr = res["locked"] as? [String] { return arr }
+            if let str = res["locked"] as? String, !str.isEmpty { return [str] }
+            return []
+        }()
         for label in lockedLabels where !label.isEmpty {
             opts.append(FormatOption(
                 index: opts.count,

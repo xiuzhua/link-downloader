@@ -12,17 +12,64 @@ struct CommentOpts: Codable, Equatable {
     var xlsx: Bool = true
     var csv: Bool = false
 
+    init() {}
+
+    // Python (app/comments.py Options.from_dict) reads image_quality + formats.
+    // Old saved prefs used quality/html/xlsx/csv: still decoded below.
     enum CodingKeys: String, CodingKey {
         case sort
         case maxMain = "max_main"
         case subMode = "sub_mode"
         case subLimit = "sub_limit"
         case images
-        case quality
+        case imageQuality = "image_quality"
         case avatars
-        case html
-        case xlsx
-        case csv
+        case formats
+    }
+
+    private enum LegacyKeys: String, CodingKey {
+        case quality, html, xlsx, csv
+    }
+
+    init(from decoder: Decoder) throws {
+        let d = CommentOpts()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let l = try decoder.container(keyedBy: LegacyKeys.self)
+        sort = (try? c.decodeIfPresent(String.self, forKey: .sort)) ?? d.sort
+        maxMain = (try? c.decodeIfPresent(Int.self, forKey: .maxMain)) ?? d.maxMain
+        subMode = (try? c.decodeIfPresent(String.self, forKey: .subMode)) ?? d.subMode
+        subLimit = (try? c.decodeIfPresent(Int.self, forKey: .subLimit)) ?? d.subLimit
+        images = (try? c.decodeIfPresent(Bool.self, forKey: .images)) ?? d.images
+        avatars = (try? c.decodeIfPresent(Bool.self, forKey: .avatars)) ?? d.avatars
+        let newQ: String? = try? c.decodeIfPresent(String.self, forKey: .imageQuality)
+        let oldQ: String? = try? l.decodeIfPresent(String.self, forKey: .quality)
+        quality = newQ ?? oldQ ?? d.quality
+        let fmts: [String]? = try? c.decodeIfPresent([String].self, forKey: .formats)
+        if let fmts {
+            html = fmts.contains("html")
+            xlsx = fmts.contains("xlsx")
+            csv = fmts.contains("csv")
+        } else {
+            html = (try? l.decodeIfPresent(Bool.self, forKey: .html)) ?? d.html
+            xlsx = (try? l.decodeIfPresent(Bool.self, forKey: .xlsx)) ?? d.xlsx
+            csv = (try? l.decodeIfPresent(Bool.self, forKey: .csv)) ?? d.csv
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(sort, forKey: .sort)
+        try c.encode(maxMain, forKey: .maxMain)
+        try c.encode(subMode, forKey: .subMode)
+        try c.encode(subLimit, forKey: .subLimit)
+        try c.encode(images, forKey: .images)
+        try c.encode(quality, forKey: .imageQuality)
+        try c.encode(avatars, forKey: .avatars)
+        var f: [String] = []
+        if html { f.append("html") }
+        if xlsx { f.append("xlsx") }
+        if csv { f.append("csv") }
+        try c.encode(f, forKey: .formats)
     }
 
     func toJson() -> String {

@@ -5,6 +5,10 @@ struct HomeView: View {
     @ObservedObject var vm: AppViewModel
     @ObservedObject private var panEngine = PanEngine.shared
     @FocusState private var inputFocused: Bool
+    /// 上一次的输入内容，用来识别「按了回车」（iOS 16 竖向输入框回车不触发 onSubmit）。
+    @State private var lastInputText: String = ""
+    /// 防止回车和 onSubmit 同时触发造成重复提交。
+    @State private var lastSubmitAt: Date = .distantPast
 
     @Environment(\.palette) private var P
     @Environment(\.showTips) private var showTips
@@ -188,6 +192,18 @@ struct HomeView: View {
                         .onSubmit {
                             submitInput()
                         }
+                        .onChange(of: vm.inputText) { newValue in
+                            let old = lastInputText
+                            lastInputText = newValue
+                            // 只有「在原内容里多敲了一个换行」才算回车提交；多行粘贴不受影响。
+                            guard inputFocused,
+                                  let stripped = HomeView.removingSingleTypedNewline(old: old, new: newValue) else { return }
+                            lastInputText = stripped
+                            vm.inputText = stripped
+                            if !stripped.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                submitInput()
+                            }
+                        }
 
                     if !vm.inputText.isEmpty {
                         RoundIcon(icon: "x", size: 30, iconSize: 16, tint: P.text3) {
@@ -310,7 +326,21 @@ struct HomeView: View {
     }
 
     private func submitInput() {
+        let now = Date()
+        guard now.timeIntervalSince(lastSubmitAt) > 0.5 else { return }
+        lastSubmitAt = now
         inputFocused = false
         vm.submit(vm.inputText)
+    }
+
+    /// 如果 new 恰好是在 old 的某个位置插入了一个换行符，返回去掉它之后的文本（即 old），否则返回 nil。
+    static func removingSingleTypedNewline(old: String, new: String) -> String? {
+        let o = Array(old)
+        let n = Array(new)
+        guard n.count == o.count + 1 else { return nil }
+        var i = 0
+        while i < o.count && o[i] == n[i] { i += 1 }
+        guard n[i].isNewline, n[(i + 1)...].elementsEqual(o[i...]) else { return nil }
+        return old
     }
 }

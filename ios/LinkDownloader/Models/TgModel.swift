@@ -2,9 +2,39 @@ import Foundation
 import UIKit
 
 let TG_PROVIDER = "telegram"
-let TG_BATCH = 60
+let TG_BATCH = 100
 let TG_SAVED_URL = "tg://saved"
 let TG_PRIVATE_KINDS: Set<String> = ["bot", "saved"]
+/// Scan categories supported by the engine (telegram/media.go Kinds), in UI order. "post" = the linked message itself.
+let TG_KINDS: [String] = ["video", "audio", "voice", "round", "file"]
+let TG_KIND_NAMES: [String: String] = [
+    "post": "这条消息",
+    "video": "视频",
+    "audio": "音频",
+    "voice": "语音",
+    "round": "视频消息",
+    "file": "文件",
+]
+
+/// Same card for the same channel / message (port of Android TgModel.linkKey).
+func tgLinkKey(_ l: [String: Any]) -> String {
+    let url = (l["url"] as? String) ?? (l["raw"] as? String) ?? ""
+    let username = (l["username"] as? String) ?? ""
+    let channel = (l["channel"] as? NSNumber)?.int64Value ?? 0
+    let invite = (l["invite"] as? String) ?? ""
+    let post = (l["post"] as? NSNumber)?.intValue ?? 0
+    let base: String
+    if ((l["saved"] as? Bool) ?? false) || url == TG_SAVED_URL {
+        base = "saved"
+    } else if !username.isEmpty {
+        base = "u:" + username.lowercased()
+    } else if channel != 0 {
+        base = "c:\(channel)"
+    } else {
+        base = "i:" + (invite.isEmpty ? url : invite)
+    }
+    return "\(base)/\(post)"
+}
 
 let TG_PEER_KINDS: [String: String] = [
     "channel": "频道",
@@ -70,6 +100,7 @@ func tgKindIcon(_ kind: String, _ name: String) -> String {
 @MainActor
 final class TgItem: ObservableObject, Identifiable {
     let id: String
+    let msgId: Int
     let kind: String
     let name: String
     let title: String
@@ -95,6 +126,7 @@ final class TgItem: ObservableObject, Identifiable {
             parsedId = ""
         }
         self.id = parsedId
+        self.msgId = (dict["msgId"] as? NSNumber)?.intValue ?? (Int(parsedId) ?? 0)
         self.kind = (dict["kind"] as? String) ?? "file"
         let n = (dict["name"] as? String) ?? ""
         self.name = n
@@ -119,9 +151,10 @@ struct TgScan {
     let kind: String
     var items: [TgItem] = []
     var done: Bool = false
-    var hasMore: Bool = true
+    /// Engine's ScanResult.loaded: files found so far in this kind.
+    var loaded: Int = 0
+    /// Engine's ScanResult.total: Telegram's count for this kind.
     var total: Int = 0
-    var scanned: Int = 0
 }
 
 @MainActor
@@ -137,16 +170,22 @@ final class TgShare: ObservableObject, Identifiable {
     @Published var username: String = ""
     @Published var channelId: Int64 = 0
     @Published var members: Int = 0
+    @Published var about: String = ""
+    @Published var note: String = ""
+    @Published var postError: String = ""
     @Published var error: String = ""
-    @Published var kind: String = "video"
+    @Published var kind: String = ""
     @Published var query: String = ""
     @Published var scans: [String: TgScan] = [:]
     @Published var counts: [String: Int] = [:]
     @Published var scanProgress: String = ""
     @Published var scanning: Bool = false
+    /// Kind currently being scanned ("" when idle).
+    @Published var scanKind: String = ""
     @Published var adding: Bool = false
     @Published var batchIds: [Int64] = []
 
+    let key: String
     var saveDir: String = ""
     var reqId: Int64 = 0
     var scanReqId: Int64 = 0
@@ -154,6 +193,7 @@ final class TgShare: ObservableObject, Identifiable {
 
     init(detected: [String: Any]) {
         self.detected = detected
+        self.key = tgLinkKey(detected)
         let rawUrl = (detected["url"] as? String) ?? (detected["raw"] as? String) ?? ""
         self.url = rawUrl
         self.username = (detected["username"] as? String) ?? ""
@@ -179,10 +219,20 @@ final class TgShare: ObservableObject, Identifiable {
         byId.values.filter { $0.checked }.sorted { (Int64($0.id) ?? 0) > (Int64($1.id) ?? 0) }
     }
 
+    /// Link to the message; bot chats and Saved Messages have none (returns "").
     func messageUrl(_ item: TgItem) -> String {
-        if !username.isEmpty { return "https://t.me/\(username)/\(item.id)" }
-        if channelId > 0 { return "https://t.me/c/\(channelId)/\(item.id)" }
-        return url
+        if TG_PRIVATE_KINDS.contains(peerKind) { return "" }
+        if !username.isEmpty { return "https://t.me/\(username)/\(item.msgId)" }
+        if channelId > 0 { return "https://t.me/c/\(channelId)/\(item.msgId)" }
+        return ""
+    }
+
+    /// Tabs to show: "post" only when the link pointed at a message with files, then kinds that have files.
+    func tabs() -> [String] {
+        var out: [String] = []
+        if !(scans["post"]?.items.isEmpty ?? true) { out.append("post") }
+        out.append(contentsOf: TG_KINDS.filter { (counts[$0] ?? 0) > 0 })
+        return out
     }
 }
 
@@ -251,17 +301,16 @@ final class TgModel: ObservableObject {
         eng.onTgScanProgress = { [weak self] data in
             prevTg?(data)
             let o = data
+            // Engine sends telegram.ScanProgress {sessionId, kind, loaded, total}
             let sid = (o["sessionId"] as? String) ?? ""
-            let msg = (o["message"] as? String) ?? ""
-            let scanned = (o["scanned"] as? NSNumber)?.intValue ?? 0
-            let matched = (o["matched"] as? NSNumber)?.intValue ?? 0
+            let kind = (o["kind"] as? String) ?? ""
+            let loaded = (o["loaded"] as? NSNumber)?.intValue ?? 0
+            let total = (o["total"] as? NSNumber)?.intValue ?? 0
             Task { @MainActor in
-                guard let s = self?.shares.first(where: { $0.session == sid }) else { return }
-                if !msg.isEmpty {
-                    s.scanProgress = msg
-                } else if scanned > 0 {
-                    s.scanProgress = "已扫描 \(scanned) 条，找到 \(matched) 个"
-                }
+                guard !sid.isEmpty,
+                      let s = self?.shares.first(where: { $0.session == sid }),
+                      s.scanning, kind == s.scanKind else { return }
+                s.scanProgress = total > 0 ? "正在扫描 \(loaded) / \(total)" : "正在扫描 \(loaded)"
             }
         }
 
@@ -284,18 +333,43 @@ final class TgModel: ObservableObject {
         return cleaned.isEmpty ? "Telegram" : cleaned
     }
 
+    /// Returns how many cards started opening (a link already listed but in error/login state is opened again).
     func addLinks(_ list: [[String: Any]]) -> Int {
         var n = 0
+        var again = 0
         for d in list {
             let url = (d["url"] as? String) ?? (d["raw"] as? String) ?? ""
             if url.isEmpty { continue }
-            if shares.contains(where: { $0.url == url }) { continue }
+            let key = tgLinkKey(d)
+            if let old = shares.first(where: { $0.key == key || $0.url == url }) {
+                if old.state == "error" || old.state == "login" {
+                    open(old)
+                    again += 1
+                }
+                continue
+            }
             let s = TgShare(detected: d)
-            shares.insert(s, at: 0)
+            shares.insert(s, at: n)
             n += 1
             open(s)
         }
-        return n
+        return n + again
+    }
+
+    /// Cancels in-flight open/scan/download requests and releases the engine session.
+    private func close(_ s: TgShare) {
+        if s.reqId != 0 { PanEngine.shared.cancel(requestId: s.reqId) }
+        if s.scanReqId != 0 { PanEngine.shared.cancel(requestId: s.scanReqId) }
+        s.reqId = 0
+        s.scanReqId = 0
+        s.scanning = false
+        s.scanKind = ""
+        s.scanProgress = ""
+        s.adding = false
+        if !s.session.isEmpty {
+            PanEngine.shared.call("tgClose", params: ["sessionId": s.session])
+        }
+        s.session = ""
     }
 
     func open(_ s: TgShare) {
@@ -304,25 +378,30 @@ final class TgModel: ObservableObject {
             s.error = ""
             return
         }
-        if s.reqId != 0 { PanEngine.shared.cancel(requestId: s.reqId) }
+        close(s)
         s.state = "opening"
         s.error = ""
-        s.scanProgress = ""
+        s.note = ""
+        s.postError = ""
+        s.about = ""
         s.scans.removeAll()
         s.byId.removeAll()
+        s.counts.removeAll()
 
         s.reqId = PanEngine.shared.call("tgOpen", params: ["url": s.url]) { [weak self, weak s] res, err in
-            guard let self, let s else { return }
-            s.reqId = 0
-            if !err.isEmpty {
-                let needLogin = err.contains("请先登录") || err.contains("登录") || err.contains("API ID")
-                s.state = needLogin ? "login" : "error"
-                s.error = err
+            guard let self else { return }
+            guard let s, self.shares.contains(where: { $0 === s }) else {
+                // Card was removed while opening: release the session the engine just made
+                if let sid = (res as? [String: Any])?["sessionId"] as? String, !sid.isEmpty {
+                    PanEngine.shared.call("tgClose", params: ["sessionId": sid])
+                }
                 return
             }
-            guard let o = res as? [String: Any] else {
-                s.state = "error"
-                s.error = "返回数据无效"
+            s.reqId = 0
+            guard err.isEmpty, let o = res as? [String: Any] else {
+                let needLogin = err.contains("请先登录") || err.contains("登录已") || err.contains("API ID")
+                s.state = needLogin ? "login" : "error"
+                s.error = err.isEmpty ? "打开失败" : err
                 return
             }
             if (o["needLogin"] as? Bool) == true {
@@ -333,76 +412,91 @@ final class TgModel: ObservableObject {
             s.session = (o["sessionId"] as? String) ?? ""
             let t = (o["title"] as? String) ?? ""
             if !t.isEmpty { s.title = t }
-            s.peerKind = (o["peerKind"] as? String) ?? (o["kind"] as? String) ?? "channel"
+            s.peerKind = (o["kind"] as? String) ?? s.peerKind
             if let u = o["username"] as? String, !u.isEmpty { s.username = u }
-            if let c = (o["channel"] as? NSNumber)?.int64Value, c > 0 { s.channelId = c }
+            if let c = (o["peerId"] as? NSNumber)?.int64Value, c > 0 { s.channelId = c }
             s.members = (o["members"] as? NSNumber)?.intValue ?? 0
-            if let cnts = o["counts"] as? [String: NSNumber] {
-                s.counts = cnts.mapValues { $0.intValue }
+            s.about = (o["about"] as? String) ?? ""
+            s.note = (o["note"] as? String) ?? ""
+            s.postError = (o["postError"] as? String) ?? ""
+            if let cnts = o["counts"] as? [String: Any] {
+                var m: [String: Int] = [:]
+                for (k, v) in cnts {
+                    if let n = v as? NSNumber { m[k] = n.intValue }
+                }
+                s.counts = m
             }
             s.saveDir = self.rootURL().appendingPathComponent(self.safeDirName(s.title), isDirectory: true).path
-            s.state = "list"
 
-            // If engine already included initial items, load them cleanly; otherwise start scanning video tab
-            if let initial = o["items"] as? [[String: Any]], !initial.isEmpty {
-                let items = initial.map { TgItem(dict: $0) }
+            let post = (o["postItems"] as? [[String: Any]]) ?? []
+            if !post.isEmpty {
+                let items = post.map { TgItem(dict: $0) }
                 items.forEach { s.byId[$0.id] = $0 }
-                self.markFiles(s, list: items)
-                var scanObj = TgScan(kind: s.kind)
+                var scanObj = TgScan(kind: "post")
                 scanObj.items = items
-                scanObj.done = (o["done"] as? Bool) ?? false
-                scanObj.hasMore = !scanObj.done
-                scanObj.scanned = items.count
-                scanObj.total = (o["total"] as? NSNumber)?.intValue ?? items.count
-                s.scans[s.kind] = scanObj
+                scanObj.loaded = items.count
+                scanObj.total = items.count
+                scanObj.done = true
+                s.scans["post"] = scanObj
+                self.markFiles(s, list: items)
+                items.forEach { if $0.state != "done" { $0.checked = true } }
+                s.kind = "post"
             } else {
+                s.kind = TG_KINDS.first(where: { (s.counts[$0] ?? 0) > 0 }) ?? "video"
+            }
+            s.state = "list"
+            if s.kind != "post" && (s.counts[s.kind] ?? 0) > 0 {
                 self.scan(s, kind: s.kind, limit: TG_BATCH)
             }
         }
     }
 
+    /// limit 0 = scan everything that is left (the engine then reports tgScanProgress).
     func scan(_ s: TgShare, kind: String, limit: Int) {
-        guard !s.session.isEmpty else { return }
-        if s.scanReqId != 0 { PanEngine.shared.cancel(requestId: s.scanReqId) }
+        guard s.scanReqId == 0, !s.session.isEmpty, kind != "post", TG_KINDS.contains(kind) else { return }
         s.scanning = true
-        s.scanProgress = "正在扫描…"
+        s.scanKind = kind
+        s.scanProgress = ""
         s.scanReqId = PanEngine.shared.call("tgScan", params: [
             "sessionId": s.session,
             "kind": kind,
-            "limit": limit,
+            "limit": max(0, limit),
         ]) { [weak self, weak s] res, err in
             guard let self, let s else { return }
             s.scanReqId = 0
             s.scanning = false
+            s.scanKind = ""
             s.scanProgress = ""
+            guard self.shares.contains(where: { $0 === s }) else { return }
             if !err.isEmpty {
-                self.vm?.toast("扫描失败：\(err)")
+                if err.contains("过期") {
+                    self.vm?.toast("打开太久了，已重新打开")
+                    self.open(s)
+                } else if err != "已取消" {
+                    self.vm?.toast("扫描失败：\(err)")
+                }
                 return
             }
             guard let o = res as? [String: Any] else { return }
             let rawItems = (o["items"] as? [[String: Any]]) ?? []
             var existing = s.scans[kind] ?? TgScan(kind: kind)
-            var mergedIds = Set(existing.items.map { $0.id })
+            var have = Set(existing.items.map { $0.id })
+            var added: [TgItem] = []
             for raw in rawItems {
-                let item = TgItem(dict: raw)
-                if mergedIds.insert(item.id).inserted {
-                    s.byId[item.id] = item
-                    existing.items.append(item)
-                } else if let prev = s.byId[item.id] {
-                    // Reuse existing checked state
-                    if !existing.items.contains(where: { $0.id == prev.id }) {
-                        existing.items.append(prev)
-                    }
-                }
+                let fresh = TgItem(dict: raw)
+                let item = s.byId[fresh.id] ?? fresh
+                if s.byId[item.id] == nil { s.byId[item.id] = item }
+                if have.insert(item.id).inserted { added.append(item) }
             }
-            self.markFiles(s, list: existing.items)
+            self.markFiles(s, list: added)
+            existing.items.append(contentsOf: added)
+            existing.loaded = (o["loaded"] as? NSNumber)?.intValue ?? existing.items.count
+            existing.total = (o["total"] as? NSNumber)?.intValue ?? 0
             existing.done = (o["done"] as? Bool) ?? false
-            existing.hasMore = (o["hasMore"] as? Bool) ?? !existing.done
-            existing.scanned = (o["scanned"] as? NSNumber)?.intValue ?? existing.items.count
-            existing.total = (o["total"] as? NSNumber)?.intValue ?? existing.items.count
             s.scans[kind] = existing
-            if let cnts = o["counts"] as? [String: NSNumber] {
-                s.counts = cnts.mapValues { $0.intValue }
+            // Switched tabs while this kind was scanning: start the first batch of the tab now shown
+            if s.kind != kind, s.scans[s.kind] == nil, (s.counts[s.kind] ?? 0) > 0 {
+                self.scan(s, kind: s.kind, limit: TG_BATCH)
             }
         }
     }
@@ -411,31 +505,32 @@ final class TgModel: ObservableObject {
         scan(s, kind: s.kind, limit: TG_BATCH)
     }
 
+    func scanAll(_ s: TgShare) {
+        scan(s, kind: s.kind, limit: 0)
+    }
+
     func stopScan(_ s: TgShare) {
         if s.scanReqId != 0 {
-            PanEngine.shared.interrupt(requestId: s.scanReqId)
+            PanEngine.shared.interrupt(requestId: s.scanReqId) // already-scanned items still come back
+            s.scanProgress = "正在停止…"
         }
     }
 
     func remove(_ s: TgShare) {
-        if s.reqId != 0 { PanEngine.shared.cancel(requestId: s.reqId) }
-        if s.scanReqId != 0 { PanEngine.shared.cancel(requestId: s.scanReqId) }
+        close(s)
         shares.removeAll { $0.id == s.id }
         vm?.onCardsEmptyCheck()
     }
 
     func clear() {
-        shares.forEach {
-            if $0.reqId != 0 { PanEngine.shared.cancel(requestId: $0.reqId) }
-            if $0.scanReqId != 0 { PanEngine.shared.cancel(requestId: $0.scanReqId) }
-        }
+        shares.forEach { close($0) }
         shares.removeAll()
     }
 
     func switchKind(_ s: TgShare, kind: String) {
         if kind == s.kind { return }
         s.kind = kind
-        if s.scans[kind] == nil && s.scanReqId == 0 {
+        if kind != "post" && s.scans[kind] == nil && s.scanReqId == 0 {
             scan(s, kind: kind, limit: TG_BATCH)
         }
     }
@@ -451,6 +546,17 @@ final class TgModel: ObservableObject {
     func only(_ s: TgShare, item: TgItem) {
         s.byId.values.forEach { $0.checked = false }
         item.checked = true
+    }
+
+    private static var lastBatchId: Int64 = 0
+
+    /// Unique batch id (port of Android PanModel.newBatchId): never below now-ms, always above every existing batch id.
+    private func newBatchId() -> Int64 {
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let maxExisting = vm?.pan.batches.map { $0.id }.max() ?? 0
+        let id = max(nowMs, maxExisting + 1, TgModel.lastBatchId + 1)
+        TgModel.lastBatchId = id
+        return id
     }
 
     private func markFiles(_ s: TgShare, list: [TgItem]) {
@@ -518,7 +624,7 @@ final class TgModel: ObservableObject {
             }
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
             let batch = PanBatch(
-                id: nowMs,
+                id: self.newBatchId(),
                 provider: TG_PROVIDER,
                 title: title,
                 url: s.url,

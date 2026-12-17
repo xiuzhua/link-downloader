@@ -428,8 +428,11 @@ final class DownloadRepo: ObservableObject {
 
         let wDir = workDir(for: task)
         try? FileManager.default.createDirectory(at: wDir, withIntermediateDirectories: true)
+        // 下载本身失败（Python 返回 error、不是取消）：已经下的留着，点重试接着下（和 Android keep=true 一样）。
+        // 合并、保存时出错的不留：万一是下坏了，重试要从头下。任务被移除 / 取消时再删。
+        var keepWork = false
         defer {
-            if task.status != "paused" {
+            if task.status != "paused" && !(keepWork && task.status == "failed") {
                 try? FileManager.default.removeItem(at: wDir)
             }
             activeWorkers.removeValue(forKey: task.id)
@@ -516,14 +519,32 @@ final class DownloadRepo: ObservableObject {
             }
 
             if let err = dlRes["error"] as? String, !err.isEmpty {
+                keepWork = true
                 throw NSError(domain: "DownloadRepo", code: 1, userInfo: [NSLocalizedDescriptionKey: err])
             }
 
-            if let actualTag = dlRes["tag"] as? String, !actualTag.isEmpty {
-                task.savedTag = actualTag
+            // Python 实际下载的那一档（可能因为失败自动换了画质）
+            let usedIndex = (dlRes["index"] as? Int) ?? optIndex
+            // 只下一段：和电脑版 / Android 一样，记录和文件名都带上「] [片段 a-b」
+            let clipSuffix = sectionNow.map { "] [片段 \(ClipEngine.label(seconds: $0.0))-\(ClipEngine.label(seconds: $0.1))" } ?? ""
+            var actualTag = tagNow
+            if let t = dlRes["tag"] as? String, !t.isEmpty {
+                actualTag = t
+            }
+            if !clipSuffix.isEmpty && !actualTag.contains("] [片段 ") {
+                actualTag += clipSuffix
+            }
+            task.savedTag = actualTag
+            var notes: [String] = []
+            if let fb = dlRes["fallback"] as? String, !fb.isEmpty {
+                let usedTag = (dlRes["tag"] as? String) ?? actualTag
+                notes.append("\(fb) 下载失败，已自动改为 \(usedTag)")
             }
             if let n = dlRes["note"] as? String, !n.isEmpty {
-                task.note = n
+                notes.append(n)
+            }
+            if !notes.isEmpty {
+                task.note = notes.joined(separator: "；")
             }
 
             let subfolder = makeSubfolder(mode: folderModeNow, platform: platformNow, uploader: uploaderNow)
@@ -582,7 +603,7 @@ final class DownloadRepo: ObservableObject {
                     DispatchQueue.global(qos: .userInitiated).async {
                         PyBridge.shared.historyAdd(
                             key: key,
-                            index: optIndex,
+                            index: usedIndex,
                             uri: primary.storedRef,
                             size: totalBytes,
                             suffix: ""
@@ -676,7 +697,7 @@ final class DownloadRepo: ObservableObject {
                     DispatchQueue.global(qos: .userInitiated).async {
                         cont.resume(returning: PyBridge.shared.danmakuPrepare(
                             key: key,
-                            index: optIndex,
+                            index: usedIndex,
                             outDir: wDir.path,
                             start: sectionNow?.0 ?? 0,
                             end: sectionNow?.1 ?? 0,
@@ -699,7 +720,12 @@ final class DownloadRepo: ObservableObject {
                     ?? (dmRes["path"] as? String)
                     ?? wDir.appendingPathComponent("danmaku.json").path
 
-                if FileManager.default.fileExists(atPath: layoutPath),
+                if let dmErr = dmRes["error"] as? String, !dmErr.isEmpty {
+                    // 拿不到弹幕：保存原视频，但要告诉用户（和 Android 一样）
+                    let msg = "弹幕版生成失败，已保存原视频（\(dmErr)）"
+                    task.note = task.note.isEmpty ? msg : "\(task.note)；\(msg)"
+                    onMessage?(msg)
+                } else if FileManager.default.fileExists(atPath: layoutPath),
                    let layout = try? DanmakuBurner.Layout.load(from: URL(fileURLWithPath: layoutPath)),
                    !layout.items.isEmpty {
                     let srcSize = (try? FileManager.default.attributesOfItem(atPath: mediaURL.path)[.size] as? NSNumber)?.int64Value ?? 0
@@ -759,7 +785,7 @@ final class DownloadRepo: ObservableObject {
             task.progress = 1.0
             let ext = mediaURL.pathExtension.isEmpty ? (task.option.ext.isEmpty ? "mp4" : task.option.ext) : mediaURL.pathExtension
             let cleanTitle = StorageManager.safeName(titleNow, maxLen: 80)
-            let tagPart = tagNow.isEmpty ? "" : " [\(StorageManager.safeName(tagNow, maxLen: 24))]"
+            let tagPart = actualTag.isEmpty ? "" : " [\(StorageManager.safeName(actualTag, maxLen: 64))]"
             let burnPart = didBurn ? DownloadTask.danmakuSuffix : ""
             let finalName = "\(cleanTitle)\(tagPart)\(burnPart).\(ext)"
 
@@ -806,10 +832,10 @@ final class DownloadRepo: ObservableObject {
                 DispatchQueue.global(qos: .userInitiated).async {
                     PyBridge.shared.historyAdd(
                         key: key,
-                        index: optIndex,
+                        index: usedIndex,
                         uri: saved.storedRef,
                         size: finalSize,
-                        suffix: didBurn ? DownloadTask.danmakuSuffix : ""
+                        suffix: clipSuffix + (didBurn ? DownloadTask.danmakuSuffix : "")
                     )
                     cont.resume()
                 }
