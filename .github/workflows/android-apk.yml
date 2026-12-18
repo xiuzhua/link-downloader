@@ -37,7 +37,11 @@ jobs:
         working-directory: android
         env:
           GRADLE_OPTS: -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8
-        run: sh gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon --console=plain
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ../out
+          sh gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon --console=plain --continue 2>&1 | tee ../out/build.log
       - name: 整理安装包
         run: |
           ver=$(awk -F'"' '/versionName = "/ { print $2 }' android/app/build.gradle.kts)
@@ -51,3 +55,14 @@ jobs:
         with:
           name: LinkDownloader-android7-debug-apk
           path: out/*.apk
+      - name: 失败时上传日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            out/build.log
+            android/app/build/reports/tests/
+            android/app/build/test-results/
+            android/app/build/ffmpeg-build/**/config.log
+          if-no-files-found: ignore
