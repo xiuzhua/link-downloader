@@ -289,13 +289,23 @@ object DownloadRepo {
                         setStatus(task, status)
                         withContext(Dispatchers.Main) { task.progress = 0f }
                     }
+                    val base = Storage.safeName(r.getString("title")) + " [${r.getString("tag")}]"
+                    // 合并 / 转 MP4 之后没有别的步骤了：直接写进最终的文件夹，省掉存的时候再拷一遍整个文件
+                    val direct = !task.burn && !r.optBoolean("extractAudio") && r.optString("convert").isEmpty() && !r.has("gif")
+                    var saved: Storage.Written? = null
+                    var madeBytes = 0L                  // 直接写进去的文件有多大（缓存里就没有那个文件了）
                     var output = if (files.size == 2) {
                         startStep(TaskStatus.MERGING)
                         val webm = ext == "webm"          // YouTube 2K/4K 的 VP9 只能合并成 WebM
-                        File(work, if (webm) "merged.webm" else "merged.mp4").also {
-                            mergeNote = Muxer.merge(files[0], files[1], it, webm, expectedUs, workProgress, isCancelled = stop)
-                            ext = if (webm) "webm" else "mp4"
+                        ext = if (webm) "webm" else "mp4"
+                        val into = { f: File ->
+                            mergeNote = Muxer.merge(files[0], files[1], f, webm, expectedUs, workProgress, isCancelled = stop)
+                            madeBytes = f.length()
                         }
+                        val merged = File(work, "merged.$ext")
+                        saved = if (direct) Storage.produceMedia(app, "$base.$ext", Storage.mimeOf(ext), into) else null
+                        if (saved == null) into(merged)
+                        merged
                     } else files[0]
                     // HLS 下载得到的往往是 MPEG-TS（哪怕名字叫 .mp4）：重新封装成标准 MP4，相册缩略图、拖动进度都正常
                     if (r.optBoolean("extractAudio")) {
@@ -309,7 +319,13 @@ object DownloadRepo {
                         startStep(TaskStatus.CONVERTING)
                         val mp4 = File(work, "remux.mp4")
                         try {
-                            Muxer.remux(output, mp4, expectedUs = expectedUs, onProgress = workProgress, isCancelled = stop)
+                            val ts = output
+                            val into = { f: File ->
+                                Muxer.remux(ts, f, expectedUs = expectedUs, onProgress = workProgress, isCancelled = stop)
+                                madeBytes = f.length()
+                            }
+                            saved = if (direct) Storage.produceMedia(app, "$base.mp4", Storage.mimeOf("mp4"), into) else null
+                            if (saved == null) into(mp4)
                             output = mp4
                             ext = "mp4"
                         } catch (e: CancellationException) {
@@ -359,7 +375,6 @@ object DownloadRepo {
                             mergeNote = "转成 GIF 失败，已存成 MP4 视频（${e.message ?: e.javaClass.simpleName}）"
                         }
                     }
-                    val base = Storage.safeName(r.getString("title")) + " [${r.getString("tag")}]"
                     val usedChoice = r.getString("choice")
                     val notes = listOfNotNull(
                         r.optString("fallback").takeIf { it.isNotEmpty() }?.let { "$it 下载失败，已自动改为 ${r.getString("tag")}" },
@@ -389,10 +404,13 @@ object DownloadRepo {
                         }
                     }
 
-                    if (stop()) throw CancellationException("已取消")
-                    setStatus(task, TaskStatus.SAVING)
+                    if (stop() && saved == null) throw CancellationException("已取消")
                     task.mime = Storage.mimeOf(ext)
-                    val file = Storage.saveMedia(app, output, name, task.mime, isCancelled = stop)
+                    val file = saved ?: run {
+                        setStatus(task, TaskStatus.SAVING)
+                        Storage.saveMedia(app, output, name, task.mime, isCancelled = stop)
+                    }
+                    val outBytes = if (saved != null) madeBytes else output.length()
                     val uri = file.uri
                     val where = if (task.mime.startsWith("image/")) Storage.describePictures(app).let { if ('「' in it) it else "「$it」" }
                                 else "「${Storage.describe(app)}」"
@@ -425,14 +443,14 @@ object DownloadRepo {
                     task.outputs = outputs
                     val suffix = (task.section?.let { (a, b) -> "] [片段 ${Clip.label(a)}-${Clip.label(b)}" } ?: "") +      // 和电脑版记的一样
                         if (task.burned) DownloadTask.DANMAKU_SUFFIX else ""
-                    runCatching { PyBridge.historyAdd(task.parseKey, usedChoice, uri.toString(), output.length(), outputs, suffix) }
+                    runCatching { PyBridge.historyAdd(task.parseKey, usedChoice, uri.toString(), outBytes, outputs, suffix) }
                     withContext(Dispatchers.Main) {
                         task.savedUri = uri
                         task.savedWhere = where
                         task.savedTag = r.getString("tag")
                         // 完成后显示存下来的文件真正的大小：下载时的是音视频两路加起来的（有的还是估计的），弹幕版更是重新编码过
-                        task.done = output.length()
-                        task.total = output.length()
+                        task.done = outBytes
+                        task.total = outBytes
                         task.subCount = subCount
                         task.coverSaved = coverOk
                         task.progress = 1f

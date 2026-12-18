@@ -154,6 +154,78 @@ object Storage {
         return Written(saveToDownloads(ctx, src, displayName, mime, isCancelled = isCancelled))
     }
 
+    /**
+     * 合并、转 MP4 直接写进最终位置（下载 / 影片文件夹），存的时候不用再把整个文件拷一遍：几 GB 的视频少读写一遍。
+     * [produce] 往给的文件里写（FFmpeg / 系统合并器按路径写）；它出错时做了一半的文件删掉、再抛出去。
+     * 做不到时返回 null（什么都没建），调用方按老办法先写到缓存再存：选了自选文件夹、安卓 10、
+     * 安卓 7–9 没给存储权限、拿不到路径或按路径写不进去（个别手机）。
+     */
+    fun produceMedia(ctx: Context, displayName: String, mime: String, produce: (File) -> Unit): Written? {
+        if (mime.startsWith("image/") || tree(ctx) != null) return null
+        val movies = location(ctx) == "movies" && mime.startsWith("video/")
+        val dir = if (movies) "${Environment.DIRECTORY_MOVIES}/$FOLDER" else "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER"
+        return when {
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q -> produceLegacy(ctx, dir, displayName, mime, produce)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> producePending(ctx, dir, displayName, mime, movies, produce)
+            else -> null           // 安卓 10 按路径写媒体库的文件不可靠，照旧
+        }
+    }
+
+    private fun produceLegacy(ctx: Context, relativePath: String, displayName: String, mime: String, produce: (File) -> Unit): Written? {
+        if (needsLegacyPermission(ctx)) return null
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStorageDirectory(), relativePath)
+        if (!dir.isDirectory && !dir.mkdirs()) return null
+        val f = runCatching { createUnique(dir, displayName.replace('/', '_')) }.getOrNull() ?: return null
+        try {
+            produce(f)
+        } catch (e: Throwable) {
+            f.delete()
+            throw e
+        }
+        return Written(register(ctx, f, mime))
+    }
+
+    /** 安卓 11 起：先在媒体库占一行（待定，别的 App 看不到），按它的路径直接写，写完再公开 */
+    @Suppress("DEPRECATION")
+    private fun producePending(ctx: Context, relativePath: String, displayName: String, mime: String, movies: Boolean,
+                               produce: (File) -> Unit): Written? {
+        val resolver = ctx.contentResolver
+        val collection = if (movies) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
+        val discard = { runCatching { resolver.delete(uri, null, null) } }
+        val path = runCatching {
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+        }.getOrNull()
+        val f = path?.takeIf { it.isNotEmpty() }?.let(::File)
+        // 先试一下按路径能不能写：不行就退回老办法，什么都没留下
+        if (f == null || runCatching { java.io.RandomAccessFile(f, "rw").use { } }.isFailure) {
+            discard()
+            return null
+        }
+        try {
+            produce(f)
+        } catch (e: Throwable) {
+            discard()
+            throw e
+        }
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        values.put(MediaStore.MediaColumns.SIZE, f.length())
+        if (runCatching { resolver.update(uri, values, null, null) }.getOrDefault(0) < 1) {
+            discard()
+            error("无法在「$relativePath」保存文件")
+        }
+        return Written(uri)
+    }
+
     /** 字幕、弹幕数据这些附属文件：自选文件夹时放在它里面的子文件夹，否则在「下载/链接解析下载器/<子文件夹>」 */
     fun saveExtra(ctx: Context, src: File, displayName: String, mime: String, subfolder: String): Written {
         tree(ctx)?.let { return writeToTree(ctx, it, subfolder, displayName, mime) { out -> copy(src, out) { false } } }

@@ -121,7 +121,7 @@ object Muxer {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                out.delete()                       // 个别手机的系统不支持：用旧系统的办法再试一次
+                clear(out)                         // 个别手机的系统不支持：用旧系统的办法再试一次
             }
         }
         dolby.hidden(video, join)
@@ -190,6 +190,11 @@ object Muxer {
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
     }
 
+    /** 清空做了一半的 [out]，不删文件：它可能直接写在「下载」文件夹里、媒体库已经给它占了一行，删了那一行也没了 */
+    private fun clear(out: File) {
+        if (runCatching { java.io.RandomAccessFile(out, "rw").use { it.setLength(0) } }.isFailure) out.delete()
+    }
+
     /** 先用 FFmpeg 做 [ffmpeg]；没有 FFmpeg、或者它出错了，删掉做了一半的 [out]，用系统的办法 [system] 再做一次 */
     private fun withFfmpeg(out: File, ffmpeg: () -> Unit, system: () -> Unit) {
         if (Ffmpeg.available) {
@@ -200,13 +205,13 @@ object Muxer {
                 throw e
             } catch (e: Exception) {
                 android.util.Log.w("Muxer", "FFmpeg 失败，改用系统 MediaMuxer：${e.message}")
-                out.delete()
+                clear(out)
                 try {
                     system()
                 } catch (e2: CancellationException) {
                     throw e2
                 } catch (e2: Exception) {
-                    out.delete()
+                    clear(out)
                     throw Exception(e.message ?: e2.message, e2)        // 告诉用户的是 FFmpeg 的原因（它更常说到点子上）
                 }
                 return
