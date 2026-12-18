@@ -5,13 +5,14 @@
     "android/app/src/main/assets/licenses/fonts-OFL.txt": "fdd6b18df41e616322e4f0230fcfc0e816a660ce7356c1d0d21a667a244700ec",
     "pan/go.mod": "614f05d89710746c293862db57edfd72c050a86cc730d35fdb53001b270d748b",
     "tools/ffmpeg.json": "6031017feffbb030ed78cff43bef2a32d975b384b52713c822bb3977ffe69a75",
+    "tools/build_ffmpeg_android.sh": "435492a428090c43b01e6b2c7f9d129c669bc37654316a0e7a66466943b6b096",
     "requirements.txt": "5b824b683b7ee1813bccc52021ab9ca5358faac607136f3b72734b9fe69e83a8",
     "constraints.txt": "53c560e03f5d24f5a7a951b454a145e17cd4ea8f742a8114ea954c4488d11a80",
     "android": "2bc04fc513a77662340e8797a22a626352604e23ae74efe92acb24b54c1f52bc"
   },
   "sha256": {
     "windows": "f31069aac8d88fa6efdb15d65c1972dfad450107ce5339801b108c5aad107872",
-    "android": "3d1ab46fd170ea5c8590719d88ab5fd9822fb647863ff103cff416678ad7a2d8",
+    "android": "da7d00e4a1773fb7cc4a7113d2432cb2d4734016791ca34ca6bcb87ab868ec72",
     "common": "ae5fb5980c1b3b016798475f8c40a8f723a7f028aaed48ec22520515831909cb"
   },
   "windows": {

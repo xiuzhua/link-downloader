@@ -132,7 +132,7 @@ def verify(path, stamp):
             sizes = {f.filename: f.file_size for f in z.infolist()}
             marker = f'{folder}/build-info.txt'
             if path.suffix == '.apk':
-                required = ['AndroidManifest.xml', 'classes.dex', 'lib/arm64-v8a/libpanengine.so']
+                required = ['AndroidManifest.xml', 'classes.dex', 'lib/arm64-v8a/libpanengine.so', 'lib/arm64-v8a/libffmpeg.so']
                 # 本项目正式包同时签 v1 和 v2，此处检查签名文件，证书仍由 apksigner 再验。
                 if not any(re.fullmatch(r'META-INF/[^/]+\.(RSA|EC|DSA)', n) and size for n, size in sizes.items()):
                     raise ValueError('APK 缺少签名文件')

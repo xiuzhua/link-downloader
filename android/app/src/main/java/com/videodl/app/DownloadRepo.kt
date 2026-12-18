@@ -308,6 +308,27 @@ object DownloadRepo {
                             ext = "ts"        // 封装不了就按实际格式保存，文件名和内容一致
                         }
                     }
+                    // 只要声音、转成 FLAC / MP3：用 FFmpeg（FLAC 不重新编码；MP3 用 LAME）。转不了就算下载失败，已下载的留着可以重试
+                    val convert = r.optString("convert")
+                    if (convert.isNotEmpty()) {
+                        setStatus(task, TaskStatus.CONVERTING)
+                        withContext(Dispatchers.Main) { task.stage = if (convert == "mp3") "转成 MP3" else "转存 FLAC" }
+                        val audio = File(work, "audio.$convert")
+                        try {
+                            Ffmpeg.toAudio(output, audio, convert, isCancelled = stop)
+                        } catch (e: CancellationException) {
+                            audio.delete()
+                            throw e
+                        } catch (e: Exception) {
+                            audio.delete()
+                            keep = true
+                            setStatus(task, TaskStatus.FAILED, "转成 ${convert.uppercase()} 失败：${e.message ?: e.javaClass.simpleName}")
+                            Notifier.failed(app, task)
+                            return@withPermit
+                        }
+                        output = audio
+                        ext = convert
+                    }
                     // X 的动图：X 给的是 MP4，转回 GIF（选「MP4 视频」的不转，r 里没有 gif）
                     if (r.has("gif")) {
                         setStatus(task, TaskStatus.CONVERTING)

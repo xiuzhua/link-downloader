@@ -26,6 +26,9 @@ object PyBridge {
                 module.callAttr("init", ctx.filesDir.absolutePath, ctx.cacheDir.absolutePath, SecureStore)
                 JsEngine.attach(ctx)
                 MediaCaps.attach(ctx)
+                Ffmpeg.attach(ctx)
+                val hasFfmpeg: Boolean = Ffmpeg.available       // 只交一个开关过去，不交对象
+                module.callAttr("set_ffmpeg", hasFfmpeg)         // 有 FFmpeg：VP9 / AV1 / Opus 都能合并，还能转 FLAC、MP3
                 module.callAttr("set_media_caps", MediaCaps)    // 这台手机能合并 / 播放哪些编码（YouTube 2K、4K）
                 module.callAttr("set_js_engine", JsEngine)      // YouTube 的 JS 验证交给系统 V8
                 module.callAttr("set_page_fetcher", PageFetcher(ctx.applicationContext))    // 抖音实况图

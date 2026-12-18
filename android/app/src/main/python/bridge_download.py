@@ -134,6 +134,7 @@ def download(key, index, out_dir, callback, want_subs=True, pick=''):
                            'tag': cand.tag, 'index': options.index(cand), 'choice': _choice(cand),
                            'fallback': opt.tag if cand is not opt else '', 'note': frag.note(info.get('duration')),
                            'ext': ext or 'mp4', 'nodes': nodes, 'extractAudio': cand.convert == 'm4a',
+                           'convert': cand.convert if cand.convert in ('flac', 'mp3') else '',      # Kotlin 用 FFmpeg 转
                            **({'gif': cand.limit} if cand.convert == 'gif' else {})}, ensure_ascii=False)
     return json.dumps({'error': core.friendly_error(first_error, info.get('webpage_url'))[0]}, ensure_ascii=False)
 

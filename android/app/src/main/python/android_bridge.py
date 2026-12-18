@@ -1,7 +1,7 @@
 """安卓端桥接层：复用电脑版的解析核心（app/core/ 等，打包时从电脑版源码同步过来）。
 
-手机上没有 ffmpeg：音视频分离的格式（B站、YouTube 高清）由这里分别下载视频流和音频流，
-再交给 Kotlin 端用系统 MediaMuxer 合并成 MP4。
+音视频分离的格式（B站、YouTube 高清）由这里分别下载视频流和音频流，
+再交给 Kotlin 端合并：先用随 App 带的 FFmpeg（Ffmpeg.kt），没有时用系统 MediaMuxer。
 """
 import json
 import os
@@ -146,7 +146,8 @@ def _settings():
 
 
 # ---------------------------------------------------------------- 手机能合并哪些格式
-# 分开下载的视频流和音频流由系统 MediaMuxer 合并（没有 ffmpeg）：
+# 分开下载的视频流和音频流由 Kotlin 端合并：有 FFmpeg 时 AV1 装 MP4、VP9 装 WebM（安卓 7 起都行），
+# 没有时退回系统 MediaMuxer：
 #   MP4：H.264 / H.265 + AAC；AV1 + AAC（安卓 14 起）
 #   WebM：VP9 + Opus
 # YouTube 的 2K / 4K 只有 AV1 和 VP9：能不能用、装进哪种文件，由 Kotlin 端 MediaCaps 按这台手机实测
@@ -157,6 +158,13 @@ _show_hdr = True                     # 列出 HDR / 杜比视界版本
 _codec_pref = 'compat'               # 编码偏好：compat 兼容优先 / quality 体积优先 / best 画质优先 / 指定编码 h264…，和电脑版同名
 _CONTAINER = '_vd_container'         # 写在格式信息里：这条视频流合并成 mp4 还是 webm
 _connections = 8                     # 直链多连接下载：每个文件同时用几条连接（设置里改，和电脑版同一个意思）
+_ffmpeg = False                      # App 里带的 FFmpeg 能不能用：能用才列出「转为 MP3」「FLAC」
+
+
+def set_ffmpeg(on):
+    """App 启动时由 Kotlin 告诉这里有没有 FFmpeg（Ffmpeg.available）。"""
+    global _ffmpeg
+    _ffmpeg = bool(on)
 
 
 def set_media_caps(caps):

@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "com.videodl.app"
-        minSdk = 29                 // Android 10+：可以免权限写入「下载」文件夹
+        minSdk = 24                 // Android 7.0+（Chaquopy 和 Python 3.13 最低也是 24）。9 及以下存文件要存储权限，见 Storage
         targetSdk = 36
         versionCode = 22
         versionName = "2.9.0"
@@ -108,7 +108,7 @@ val buildPanEngine = tasks.register<Exec>("buildPanEngine") {
     inputs.property("ndkVersion", ndkVersion)
     val windows = System.getProperty("os.name").lowercase().contains("windows")
     val host = if (windows) "windows-x86_64" else if (System.getProperty("os.name").lowercase().contains("mac")) "darwin-x86_64" else "linux-x86_64"
-    val clang = File(ndk, "toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android29-clang" + if (windows) ".cmd" else "")
+    val clang = File(ndk, "toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android24-clang" + if (windows) ".cmd" else "")
     workingDir = panDir
     environment("GOOS", "android")
     environment("GOARCH", "arm64")
@@ -117,6 +117,32 @@ val buildPanEngine = tasks.register<Exec>("buildPanEngine") {
     commandLine("go", "build", "-tags", "nowebtorrent,purego_utp", "-trimpath", "-ldflags", "-s -w", "-o", out.get().asFile.absolutePath, "./cmd/pan-engine")
 }
 tasks.named("preBuild") { dependsOn(buildPanEngine) }
+
+// 合并、转封装、转音频用的 FFmpeg（官方源码，LGPL，见 tools/build_ffmpeg_android.sh）：也编成 lib*.so 可执行文件，和网盘引擎放一起。
+// 编译要 bash、make、git、curl（Linux / macOS / WSL，CI 上自动编）。Windows 上没有这些时，可以把 CI 编好的 libffmpeg.so
+// 放到 local.properties 里 ldFfmpegSo= 指定的位置（或者命令行 -PldFfmpegSo=…），直接用它。
+val ffmpegSo = layout.buildDirectory.file("panlib/arm64-v8a/libffmpeg.so")
+val prebuiltFfmpeg: String? = providers.gradleProperty("ldFfmpegSo").orNull ?: Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}.getProperty("ldFfmpegSo")
+val buildFfmpeg = if (prebuiltFfmpeg != null) tasks.register<Copy>("buildFfmpeg") {
+    val src = file(prebuiltFfmpeg)
+    doFirst { check(src.isFile) { "ldFfmpegSo 指定的文件不存在：$src" } }
+    from(src) { rename { "libffmpeg.so" } }
+    into(ffmpegSo.get().asFile.parentFile)
+} else tasks.register<Exec>("buildFfmpeg") {
+    val script = rootProject.file("../tools/build_ffmpeg_android.sh")
+    inputs.file(script)
+    inputs.property("ndkVersion", android.ndkVersion)
+    outputs.file(ffmpegSo)
+    val sdkDir = Properties().apply {
+        rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+    }.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: "${System.getenv("LOCALAPPDATA")}/Android/Sdk"
+    val ndk = File(sdkDir, "ndk/${android.ndkVersion}")
+    commandLine("bash", script.absolutePath, ndk.absolutePath, ffmpegSo.get().asFile.absolutePath,
+        layout.buildDirectory.dir("ffmpeg-build").get().asFile.absolutePath)
+}
+tasks.named("preBuild") { dependsOn(buildFfmpeg) }
 
 // 只带本端的文本。按实际打包的运行时依赖核对，测试工具不进清单。
 val noticeDir = rootProject.file("../notices")

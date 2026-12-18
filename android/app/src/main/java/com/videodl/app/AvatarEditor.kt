@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -90,6 +91,7 @@ object AvatarStore {
 
     /** 从相册选的图片：按 EXIF 方向转正，太大的先缩小。 */
     fun decode(ctx: Context, uri: Uri): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT < 28) return@runCatching OldApi.decodeImage(ctx, uri, SRC_MAX)
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
             val w = info.size.width
             val h = info.size.height

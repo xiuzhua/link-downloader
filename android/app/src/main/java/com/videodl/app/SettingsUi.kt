@@ -406,7 +406,7 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
     if (notices) NoticeDialog { notices = false }
     if (credits) VdAlert(title = "致谢与开源许可",
         text = "· yt-dlp：视频解析核心（Unlicense）\n· PanDL 网盘下载器：网盘解析与下载核心（同一作者，Go 编写，已合并进本软件）\n" +
-            "· FFmpeg：音视频处理（电脑版内置，GPL）\n" +
+            "· FFmpeg：音视频处理（电脑版内置 GPL 版；手机版内置从官方源码编译的 LGPL 版，带 LAME 转 MP3）\n" +
             "· Media3 / Compose / WebKit（AndroidX）、Coil：安卓界面与视频处理（Apache 2.0）\n" +
             "· Chaquopy：在安卓上运行 Python（MIT）\n· ZXing：识别二维码（Apache 2.0）\n· Hanken Grotesk、Source Serif 4：界面英文字体，截取拉丁字母后改名 VDSans / VDSerif（SIL Open Font License 1.1）\n" +
             "· B站、X、YouTube、抖音、快手、视频号、百度网盘、夸克网盘、123云盘、Mega、PikPak 的 logo 是各自的商标，只用来标识对应的分区",

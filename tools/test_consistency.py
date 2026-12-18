@@ -968,6 +968,25 @@ class VersionTest(unittest.TestCase):
                     else:
                         notices.check_archive(path, manifest)
 
+    def test_android_ffmpeg_build(self):
+        """手机版 FFmpeg：版本写进了随包许可，不能是 GPL 版，编译用的安卓版本和 minSdk 一致"""
+        script = read(ROOT, 'tools', 'build_ffmpeg_android.sh')
+        tag = re.search(r'^FFMPEG_TAG=n([\d.]+)$', script, re.M)[1]
+        commit = re.search(r'^FFMPEG_COMMIT=([0-9a-f]{40})\b', script, re.M)[1]
+        lame = re.search(r'^LAME_VERSION=([\d.]+)', script, re.M)[1]
+        self.assertRegex(re.search(r'^LAME_SHA256=(\S+)', script, re.M)[1], '^[a-f0-9]{64}$')
+        text = read(ROOT, 'notices', 'android.txt')
+        for want in (f'FFmpeg {tag}', f'n{tag}', commit, f'LAME {lame}'):
+            self.assertIn(want, text)
+        head, _, check = script.partition('grep -q')
+        self.assertIn('--enable-gpl', check)            # 编完会检查
+        self.assertNotIn('--enable-gpl', head)
+        self.assertNotIn('--enable-nonfree', head)
+        api = re.search(r'^API=(\d+)', script, re.M)[1]
+        gradle = read(ROOT, 'android', 'app', 'build.gradle.kts')
+        self.assertEqual(re.search(r'minSdk = (\d+)', gradle)[1], api)
+        self.assertIn(f'aarch64-linux-android{api}-clang', gradle)
+
     def test_ffmpeg_lock(self):
         data = json.loads(read(ROOT, 'tools', 'ffmpeg.json'))
         self.assertTrue(data['version'])

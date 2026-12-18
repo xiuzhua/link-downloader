@@ -30,7 +30,7 @@ def normalized(data):
 
 def inputs(root):
     for name in ('LICENSE', 'app/fonts/OFL.txt', 'android/app/src/main/assets/licenses/fonts-OFL.txt',
-                 'pan/go.mod', 'tools/ffmpeg.json', 'requirements.txt', 'constraints.txt'):
+                 'pan/go.mod', 'tools/ffmpeg.json', 'tools/build_ffmpeg_android.sh', 'requirements.txt', 'constraints.txt'):
         yield name, digest(normalized((root / name).read_bytes()))
     lines = []
     for name in ('android/build.gradle.kts', 'android/app/build.gradle.kts'):

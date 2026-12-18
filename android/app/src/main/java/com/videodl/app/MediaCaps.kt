@@ -10,9 +10,8 @@ import java.io.File
 /**
  * 这台手机能处理哪些视频编码（Python 端解析时用来挑清晰度）。
  *
- * 手机上没有 ffmpeg，分开下载的视频流和音频流靠系统的 MediaMuxer 合并，它只认部分编码：
- * - MP4：H.264 / H.265 一直支持；AV1 从安卓 14 起支持
- * - WebM：VP9 + Opus
+ * 分开下载的视频流和音频流用随 App 带的 FFmpeg 合并（[Ffmpeg]）：AV1 装进 MP4，VP9 装进 WebM，安卓 7 起都行。
+ * 没有 FFmpeg 时退回系统的 MediaMuxer，它只认部分编码：MP4 里 H.264 / H.265，AV1 要安卓 14；WebM 里 VP9 + Opus。
  * YouTube 的 2K / 4K 只有 VP9 和 AV1 两种编码。另外还要有能解这个分辨率和帧率的解码器，否则下下来也播不了。
  */
 object MediaCaps {
@@ -77,6 +76,7 @@ object MediaCaps {
     fun container_for(codec: String, w: Int, h: Int, fps: Double, hdr: Boolean): String {
         val mime = when (codec) { "av1" -> AV1; "vp9" -> VP9; else -> return "" }
         if (w > 0 && h > 0 && !canDecode(mime, w, h, fps, hdr)) return ""
+        if (Ffmpeg.available) return if (mime == AV1) "mp4" else "webm"
         return when {
             canMux(mime, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) -> "mp4"
             canMux(mime, MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM) -> "webm"

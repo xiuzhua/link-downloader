@@ -56,4 +56,14 @@ class StorageSafetyTest {
             assertTrue(files.containsAll(listOf("other-task", "user")))
         }
     }
+
+    // 安卓 7–9 直接写文件时同名加「 (1)」，和安卓 10+ 媒体库一样
+    @Test fun legacyNumberedNames() {
+        assertEquals("a.mp4", Storage.numberedName("a.mp4", 0))
+        assertEquals("a (1).mp4", Storage.numberedName("a.mp4", 1))
+        assertEquals("视频 [1080P] (2).mp4", Storage.numberedName("视频 [1080P].mp4", 2))
+        assertEquals("a.b (3).xml", Storage.numberedName("a.b.xml", 3))
+        assertEquals("noext (1)", Storage.numberedName("noext", 1))
+        assertEquals(".nomedia (1)", Storage.numberedName(".nomedia", 1))
+    }
 }

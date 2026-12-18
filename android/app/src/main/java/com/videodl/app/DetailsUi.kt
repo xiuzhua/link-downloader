@@ -97,9 +97,18 @@ object VideoDetails {
     /** 文件在哪，给人看的：下载/链接解析下载器/xxx.mp4 */
     private fun where(ctx: Context, uri: Uri): String {
         val path = if (DocumentsContract.isDocumentUri(ctx, uri)) DocumentsContract.getDocumentId(uri).substringAfter(':')
+        else if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) legacyWhere(ctx, uri)      // 安卓 10 以下没有 RELATIVE_PATH
         else ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
             ?.use { if (it.moveToFirst()) (it.getString(0) ?: "") + (it.getString(1) ?: "") else "" } ?: ""
         return if (path.startsWith("Download/")) "下载/" + path.removePrefix("Download/") else path
+    }
+
+    /** 真实路径去掉「/storage/emulated/0/」，变成和 RELATIVE_PATH 一样的「Download/…/xxx.mp4」 */
+    @Suppress("DEPRECATION")
+    private fun legacyWhere(ctx: Context, uri: Uri): String {
+        val path = Storage.pathOf(ctx, uri) ?: return ""
+        val root = android.os.Environment.getExternalStorageDirectory().path.trimEnd('/') + "/"
+        return path.removePrefix(root)
     }
 }
 

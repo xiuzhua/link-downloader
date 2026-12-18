@@ -78,17 +78,21 @@ object NetGuard {
         if (appCtx != null) return
         appCtx = ctx
         val cm = ctx.getSystemService(ConnectivityManager::class.java) ?: return
+        // 带 Handler 的写法要安卓 8；以前的回调在系统的网络线程上，自己转回主线程
+        val onMain = Build.VERSION.SDK_INT >= 26
+        fun post(block: () -> Unit) { if (onMain) block() else main.post { block() } }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = post {
+                networkKnown = true
+                onMetered(!free(caps))
+            }
+            override fun onLost(network: Network) = post {
+                networkKnown = false
+                CloudKeepAlive.setBlocked(true)
+            }
+        }
         runCatching {
-            cm.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    networkKnown = true
-                    onMetered(!free(caps))
-                }
-                override fun onLost(network: Network) {
-                    networkKnown = false
-                    CloudKeepAlive.setBlocked(true)
-                }
-            }, main)
+            if (onMain) cm.registerDefaultNetworkCallback(callback, main) else cm.registerDefaultNetworkCallback(callback)
         }.onFailure { Log.w(TAG, "监听网络失败", it) }
     }
 

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -172,7 +174,7 @@ object AppUpdate {
             done = rel.size
             total = rel.size
             phase = Phase.READY
-            allowed = app.packageManager.canRequestPackageInstalls()
+            allowed = canInstall()
         } else if (prefs.contains(READY)) prefs.edit().remove(READY).apply()
         scope.launch(Dispatchers.IO) { clean(current) }
     }
@@ -265,7 +267,7 @@ object AppUpdate {
             note = ""
             phase = Phase.READY
             prefs.edit().putString(READY, rel.raw).apply()
-            allowed = app.packageManager.canRequestPackageInstalls()
+            allowed = canInstall()
             Log.i(TAG, "下好并核对过：${rel.version}")
             if (visible && dialogOpen) {
                 if (interrupts().isEmpty()) install(app)        // 有没下完的：窗口里写着，让用户自己点「安装」
@@ -333,12 +335,16 @@ object AppUpdate {
     /** 交给手机安装之前看一遍这个安装包，装不上的先说清楚原因；没问题返回空的 */
     private fun problem(f: File): String {
         val pm = app.packageManager
-        @Suppress("DEPRECATION")            // 安卓 10 要带上 GET_SIGNATURES，才会去读安装包里的证书
-        val flags = PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        // 安卓 10 要带上 GET_SIGNATURES，才会去读安装包里的证书；安卓 9 以前只认 GET_SIGNATURES
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+                    else PackageManager.GET_SIGNATURES
         val info = runCatching { pm.getPackageArchiveInfo(f.path, flags) }.getOrNull()
             ?: return "手机读不出下载的这个安装包，已经删掉。请重试，或者用浏览器下载。"
-        val me = pm.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
-        if (info.packageName != me.packageName || info.longVersionCode <= me.longVersionCode)
+        @Suppress("DEPRECATION")
+        val me = pm.getPackageInfo(app.packageName,
+            if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES)
+        if (info.packageName != me.packageName || PackageInfoCompat.getLongVersionCode(info) <= PackageInfoCompat.getLongVersionCode(me))
             return "下载的这个安装包不是新版本，没有安装。过一会儿再试，或者到 GitHub 上看看。"
         val mine = certificates(me)
         val its = certificates(info)
@@ -348,7 +354,14 @@ object AppUpdate {
         return ""
     }
 
+    /** 安卓 8 以前没有「允许安装应用」的单独开关：直接交给安装程序，它自己会提示 */
+    private fun canInstall(): Boolean = Build.VERSION.SDK_INT < 26 || app.packageManager.canRequestPackageInstalls()
+
     private fun certificates(p: PackageInfo): Set<String> {
+        if (Build.VERSION.SDK_INT < 28) {
+            @Suppress("DEPRECATION")        // 安卓 9 以前只有 signatures
+            return p.signatures.orEmpty().map { it.toCharsString() }.toSet()
+        }
         val s = p.signingInfo ?: return emptySet()
         val all = if (s.hasMultipleSigners()) s.apkContentsSigners else s.signingCertificateHistory
         return all.orEmpty().map { it.toCharsString() }.toSet()
@@ -366,7 +379,7 @@ object AppUpdate {
     /** 点了「安装」：先要有手机的允许，没有就带用户去开 */
     fun install(ctx: Context) {
         if (phase != Phase.READY) return
-        allowed = app.packageManager.canRequestPackageInstalls()
+        allowed = canInstall()
         if (allowed) { openInstaller(ctx); return }
         // 打开开关以后，有的手机会把本软件关掉重开，所以记在设置里，回来（或者重开）以后接着装
         prefs.edit().putLong(ASKED_AT, System.currentTimeMillis()).commit()
@@ -418,7 +431,7 @@ object AppUpdate {
         tapped = false
         opened = false
         if (phase != Phase.READY) return notice
-        allowed = app.packageManager.canRequestPackageInstalls()
+        allowed = canInstall()
         val asked = prefs.getLong(ASKED_AT, 0)
         if (asked > 0) prefs.edit().remove(ASKED_AT).apply()
         val back = System.currentTimeMillis() - asked < 10 * 60_000
@@ -434,8 +447,12 @@ object AppUpdate {
 
 /** 「2026-11-10T08:00:00Z」→「11 月 10 日」（按手机的时区） */
 private fun fmtPublished(iso: String): String = runCatching {
-    val t = java.time.Instant.parse(iso).atZone(java.time.ZoneId.systemDefault())
-    "${t.monthValue} 月 ${t.dayOfMonth} 日"
+    // 不用 java.time：安卓 8 以前没有
+    require(iso.endsWith("Z"))
+    val utc = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.ROOT)
+        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC"); isLenient = false }
+    val t = java.util.Calendar.getInstance().apply { time = utc.parse(iso.dropLast(1).substringBefore('.'))!! }
+    "${t.get(java.util.Calendar.MONTH) + 1} 月 ${t.get(java.util.Calendar.DAY_OF_MONTH)} 日"
 }.getOrDefault("")
 
 /** 首页顶部提示条、设置里显示的一句话 */

@@ -10,9 +10,10 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CancellationException
 
 /**
- * 用系统自带的 MediaMuxer 封装 MP4（不重新编码，速度很快）。手机上没有 ffmpeg，这里代替它做两件事：
+ * 封装 MP4 / WebM（不重新编码，速度很快），做两件事：
  * - 合并分开下载的视频流和音频流（B站、YouTube 高清）
- * - 把 HLS 下载得到的 MPEG-TS 重新封装成标准 MP4（电脑版由 ffmpeg 自动完成）
+ * - 把 HLS 下载得到的 MPEG-TS 重新封装成标准 MP4
+ * 先用随 App 带的 FFmpeg（[Ffmpeg]，安卓 7 起都一样）；没有或失败时退回系统自带的 MediaMuxer（下面的 [mux]）。
  */
 object Muxer {
     /**
@@ -83,13 +84,24 @@ object Muxer {
 
     /** webm = true：VP9 + Opus 合并成 WebM（MP4 装不了 VP9）。返回要告诉用户的话（没有就是空的） */
     fun merge(video: File, audio: File, out: File, webm: Boolean = false, isCancelled: () -> Boolean = { false }): String {
-        val join = { mux(listOf(video to "video/", audio to "audio/"), out, webm = webm, isCancelled = isCancelled) }
+        val system = { mux(listOf(video to "video/", audio to "audio/"), out, webm = webm, isCancelled = isCancelled) }
+        val join = { withFfmpeg(out, { Ffmpeg.merge(video, audio, out, webm, isCancelled) }, system) }
         val dolby = if (webm) null else DolbyVision.find(video)
         if (dolby == null) {
             join()
             return ""
         }
         val playable = MediaCaps.hasDecoder(DolbyVision.MIME)
+        if (Ffmpeg.available) {
+            // FFmpeg 不管安卓几都用同一个办法：标记藏起来合并，合并好再原样放回去（不靠 FFmpeg 自己写杜比视界的盒子）
+            if (!playable && dolby.compatible) {
+                dolby.hidden(video, join)
+                return "这台手机不支持杜比视界，已自动存成普通 HDR"
+            }
+            val note = if (playable) "" else "这台手机不支持杜比视界，可能放不出来或颜色不对；想在手机上看，请下载 HDR 或普通版本"
+            dolby.hidden(video, join)
+            return if (runCatching { dolby.restore(out) }.isSuccess) note else "杜比视界标记没写进去，已存成普通 HDR"
+        }
         // 手机放不了杜比视界、画面本身又是正常的 HDR：不要标记，存成普通 HDR。
         // 系统播放器看到标记就只找杜比视界解码器，找不到就放不出来（安卓 12～15 都这样），不会自己改用 H.265 放
         if (!playable && dolby.compatible) {
@@ -113,8 +125,26 @@ object Muxer {
 
     /** 把一个文件里的视频轨和音频轨原样装进 MP4。audioOnly：文件里只有声音 */
     fun remux(input: File, out: File, audioOnly: Boolean = false, isCancelled: () -> Boolean = { false }) =
-        mux(if (audioOnly) listOf(input to "audio/") else listOf(input to "video/", input to "audio/"), out,
-            audioOptional = !audioOnly, isCancelled = isCancelled)
+        withFfmpeg(out, { Ffmpeg.remux(input, out, audioOnly, isCancelled) }) {
+            mux(if (audioOnly) listOf(input to "audio/") else listOf(input to "video/", input to "audio/"), out,
+                audioOptional = !audioOnly, isCancelled = isCancelled)
+        }
+
+    /** 先用 FFmpeg 做 [ffmpeg]；没有 FFmpeg、或者它出错了，删掉做了一半的 [out]，用系统的办法 [system] 再做一次 */
+    private fun withFfmpeg(out: File, ffmpeg: () -> Unit, system: () -> Unit) {
+        if (Ffmpeg.available) {
+            try {
+                ffmpeg()
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("Muxer", "FFmpeg 失败，改用系统 MediaMuxer：${e.message}")
+                out.delete()
+            }
+        }
+        system()
+    }
 
     /** 文件实际是不是 MPEG-TS（HLS 下载的常见结果，常常名字叫 .mp4）：每 188 字节一个 0x47 同步字节 */
     fun isMpegTs(file: File): Boolean = runCatching {

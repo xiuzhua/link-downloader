@@ -17,6 +17,7 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.ImageReader
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Size
@@ -113,7 +114,8 @@ object QrCodes {
     }
 
     private fun loadBitmap(ctx: Context, uri: Uri, maxSide: Int): Bitmap =
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
+        if (Build.VERSION.SDK_INT < 28) OldApi.decodeImage(ctx, uri, maxSide)     // 安卓 9 以前没有 ImageDecoder
+        else ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { dec, info, _ ->
             val s = info.size
             val m = max(s.width, s.height)
             if (m > maxSide) {
@@ -186,23 +188,28 @@ private class QrCamera(
                 override fun onOpened(d: CameraDevice) {
                     if (done) { d.close(); return }
                     device = d
-                    val outs = listOf(OutputConfiguration(preview), OutputConfiguration(r.surface))
-                    d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, onThread,
-                        object : CameraCaptureSession.StateCallback() {
-                            override fun onConfigured(s: CameraCaptureSession) {
-                                if (done) return
-                                session = s
-                                val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                    addTarget(preview)
-                                    addTarget(r.surface)
-                                    if (CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in afModes)
-                                        set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                                }
-                                runCatching { s.setRepeatingRequest(req.build(), null, handler) }.onFailure { fail(it) }
+                    val ready = object : CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(s: CameraCaptureSession) {
+                            if (done) return
+                            session = s
+                            val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                                addTarget(preview)
+                                addTarget(r.surface)
+                                if (CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in afModes)
+                                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                             }
+                            runCatching { s.setRepeatingRequest(req.build(), null, handler) }.onFailure { fail(it) }
+                        }
 
-                            override fun onConfigureFailed(s: CameraCaptureSession) = fail(null)
-                        }))
+                        override fun onConfigureFailed(s: CameraCaptureSession) = fail(null)
+                    }
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        val outs = listOf(OutputConfiguration(preview), OutputConfiguration(r.surface))
+                        d.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outs, onThread, ready))
+                    } else {
+                        @Suppress("DEPRECATION")    // 安卓 9 以前没有 SessionConfiguration
+                        d.createCaptureSession(listOf(preview, r.surface), ready, handler)
+                    }
                 }
 
                 override fun onDisconnected(d: CameraDevice) = d.close()

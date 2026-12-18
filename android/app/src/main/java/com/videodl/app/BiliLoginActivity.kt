@@ -1,12 +1,9 @@
 package com.videodl.app
 
 import android.annotation.SuppressLint
-import android.content.ContentValues
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
-import android.provider.MediaStore
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -159,19 +156,19 @@ class BiliLoginActivity : ComponentActivity() {
     private fun saveQrToGallery(src: File) {
         lifecycleScope.launch(Dispatchers.IO) {
             deleteSavedQr()
-            val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "B站登录二维码_${System.currentTimeMillis()}.png")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/${Storage.FOLDER}")
-            }
-            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            val ok = uri != null && runCatching {
-                contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out) } }
-            }.isSuccess
-            savedQrUri = if (ok) uri else null
+            // 安卓 10 以下没有存储权限时说清楚原因
+            val noPerm = Storage.needsLegacyPermission(this@BiliLoginActivity)
+            val uri = if (noPerm) null else runCatching {
+                Storage.saveSmallImage(this@BiliLoginActivity, "B站登录二维码_${System.currentTimeMillis()}.png", "image/png") { out ->
+                    src.inputStream().use { it.copyTo(out) }
+                }
+            }.getOrNull()
+            val ok = uri != null
+            savedQrUri = uri
             withContext(Dispatchers.Main) {
                 android.widget.Toast.makeText(this@BiliLoginActivity,
-                    if (ok) "已保存到相册，去 B站 App「扫一扫 → 相册」选它" else "保存失败，可以直接截图",
+                    if (ok) "已保存到相册，去 B站 App「扫一扫 → 相册」选它"
+                    else if (noPerm) "${Storage.NO_PERMISSION}，或者直接截图" else "保存失败，可以直接截图",
                     android.widget.Toast.LENGTH_LONG).show()
             }
         }

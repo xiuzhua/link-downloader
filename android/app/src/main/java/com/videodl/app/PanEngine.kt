@@ -286,8 +286,17 @@ object PanEngine {
             Log.w(TAG, "读取网盘解析组件输出失败")
         } finally {
             // 输出管道已断，即使进程仍在等输入，也要通知界面。关闭输入让引擎按正常路径存盘。
-            if (p.isAlive) thread(name = "pan-close", isDaemon = true) { runCatching { p.outputStream.close() } }
-            val code = runCatching { if (p.waitFor(2, TimeUnit.SECONDS)) p.exitValue() else -1 }.getOrDefault(-1)
+            // 安卓 7 没有 Process.isAlive / waitFor(超时)（安卓 8 才有）：用 exitValue() 看退出没有，最多等 2 秒
+            if (runCatching { p.exitValue() }.isFailure) thread(name = "pan-close", isDaemon = true) { runCatching { p.outputStream.close() } }
+            var code = -1
+            for (i in 0 until 40) {
+                val c = runCatching { p.exitValue() }.getOrNull()
+                if (c != null) {
+                    code = c
+                    break
+                }
+                Thread.sleep(50)
+            }
             main.post { onExit(p, code) }
         }
     }

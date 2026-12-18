@@ -1,12 +1,16 @@
 package com.videodl.app
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
@@ -24,11 +28,20 @@ import java.io.File
  *  - tree：用户自己选的文件夹（系统文件夹授权，可以选「.」开头的隐藏文件夹），视频、字幕、图文、封面都放这里；
  *    save_hide 开着时文件夹里放 .nomedia，相册不显示。
  * 网盘、磁力、Telegram 是 Go 引擎直接写文件，还在「下载/链接解析下载器」里（帮助里写明了）。
+ *
+ * 安卓 7–9（API 24–28）没有 RELATIVE_PATH / IS_PENDING / MediaStore.Downloads：
+ * 要先有存储权限，直接用 File 写到同一个公共文件夹，再登记到媒体库拿 content:// 地址（见 saveLegacy）。
  */
 object Storage {
     const val FOLDER = "链接解析下载器"
     const val DANMAKU_FOLDER = "弹幕数据"
     const val SUBS_FOLDER = "字幕"          // 主文件夹里只放视频（用户要求）
+
+    const val NO_PERMISSION = "没有存储权限：请在系统设置里允许本应用访问存储后重试"
+
+    /** 安卓 10 以下写公共文件夹要存储权限；还没给时返回 true */
+    fun needsLegacyPermission(ctx: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+        ctx.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
     fun location(ctx: Context): String = prefs(ctx).getString("save_location", "download") ?: "download"
@@ -81,8 +94,10 @@ object Storage {
     private fun markerIdentity(r: ContentResolver, uri: Uri): String? =
         r.openFileDescriptor(uri, "r")?.use {
             val s = Os.fstat(it.fileDescriptor)
+            // st_ctim 安卓 8.1 起才有，更早只有到秒的 st_ctime
+            val ctime = if (Build.VERSION.SDK_INT >= 27) "${s.st_ctim.tv_sec}/${s.st_ctim.tv_nsec}" else "${s.st_ctime}/0"
             if (!OsConstants.S_ISREG(s.st_mode) || s.st_ino == 0L || s.st_size != 0L) null
-            else "$uri/${s.st_dev}/${s.st_ino}/${s.st_ctim.tv_sec}/${s.st_ctim.tv_nsec}"
+            else "$uri/${s.st_dev}/${s.st_ino}/$ctime"
         }
 
     internal fun syncMarker(hide: Boolean, mine: String?, exists: Boolean, create: () -> String?,
@@ -134,8 +149,7 @@ object Storage {
         if (mime.startsWith("image/")) return saveToPictures(ctx, src, "", displayName, mime, isCancelled)
         tree(ctx)?.let { return writeToTree(ctx, it, "", displayName, mime) { out -> copy(src, out, isCancelled) } }
         if (location(ctx) == "movies" && mime.startsWith("video/")) {
-            return Written(save(ctx, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, "${Environment.DIRECTORY_MOVIES}/$FOLDER",
-                displayName, mime) { out -> copy(src, out, isCancelled) })
+            return Written(save(ctx, "${Environment.DIRECTORY_MOVIES}/$FOLDER", displayName, mime) { out -> copy(src, out, isCancelled) })
         }
         return Written(saveToDownloads(ctx, src, displayName, mime, isCancelled = isCancelled))
     }
@@ -267,7 +281,7 @@ object Storage {
     fun saveToDownloads(ctx: Context, src: File, displayName: String, mime: String, subfolder: String = "",
                         isCancelled: () -> Boolean = { false }): Uri {
         val dir = "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER" + if (subfolder.isNotEmpty()) "/$subfolder" else ""
-        return save(ctx, MediaStore.Downloads.EXTERNAL_CONTENT_URI, dir, displayName, mime) { out -> copy(src, out, isCancelled) }
+        return save(ctx, dir, displayName, mime, downloads = true) { out -> copy(src, out, isCancelled) }
     }
 
     /** 图文帖的图片（和实况视频）存到相册：「图片/链接解析下载器/<标题>/」。视频走视频库（同一个文件夹，相册里一起显示）。 */
@@ -275,10 +289,12 @@ object Storage {
                        isCancelled: () -> Boolean = { false }): Written {
         tree(ctx)?.let { return writeToTree(ctx, it, folder, displayName, mime) { out -> copy(src, out, isCancelled) } }
         val dir = "${Environment.DIRECTORY_PICTURES}/$FOLDER" + if (folder.isNotEmpty()) "/$folder" else ""
-        val collection = if (mime.startsWith("video/")) MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-                         else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        return Written(save(ctx, collection, dir, displayName, mime) { out -> copy(src, out, isCancelled) })
+        return Written(save(ctx, dir, displayName, mime) { out -> copy(src, out, isCancelled) })
     }
+
+    /** 登录二维码这种小图片存到相册「图片/链接解析下载器」（不管保存位置设置），返回系统给的地址 */
+    fun saveSmallImage(ctx: Context, displayName: String, mime: String, write: (java.io.OutputStream) -> Unit): Uri =
+        save(ctx, "${Environment.DIRECTORY_PICTURES}/$FOLDER", displayName, mime, write = write)
 
     /** 封面存到相册（「图片/链接解析下载器」），统一转成 JPG，相册和各种 App 都能直接看。 */
     fun saveCover(ctx: Context, src: File, displayName: String): Written {
@@ -294,11 +310,19 @@ object Storage {
             }
         }
         tree(ctx)?.let { return writeToTree(ctx, it, "", "$displayName.jpg", "image/jpeg", write) }   // 自选文件夹：封面也放这里
-        return Written(save(ctx, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, dir, "$displayName.jpg", "image/jpeg", write))
+        return Written(save(ctx, dir, "$displayName.jpg", "image/jpeg", write = write))
     }
 
-    private fun save(ctx: Context, collection: Uri, relativePath: String, displayName: String, mime: String,
+    /** [relativePath]：「Download/链接解析下载器/…」这样的公共文件夹。[downloads]：放进「下载」库，
+     *  否则按类型放视频库或图片库（和以前一样）。安卓 10 以下走 saveLegacy。 */
+    private fun save(ctx: Context, relativePath: String, displayName: String, mime: String, downloads: Boolean = false,
                      write: (java.io.OutputStream) -> Unit): Uri {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return saveLegacy(ctx, relativePath, displayName, mime, write)
+        val collection = when {
+            downloads -> MediaStore.Downloads.EXTERNAL_CONTENT_URI
+            mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            else -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
         val resolver = ctx.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
@@ -318,6 +342,85 @@ object Storage {
         return uri
     }
 
+    /** 安卓 7–9：直接写文件（同名加「 (1)」），写完登记到媒体库，返回 content:// 地址 */
+    private fun saveLegacy(ctx: Context, relativePath: String, displayName: String, mime: String,
+                           write: (java.io.OutputStream) -> Unit): Uri {
+        if (needsLegacyPermission(ctx)) error(NO_PERMISSION)
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStorageDirectory(), relativePath)
+        if (!dir.isDirectory && !dir.mkdirs()) error("无法在「$relativePath」创建文件夹")
+        val f = createUnique(dir, displayName.replace('/', '_'))
+        try {
+            f.outputStream().use(write)
+        } catch (e: Exception) {
+            f.delete()             // 写了一半的（含取消）删掉
+            throw e
+        }
+        return register(ctx, f, mime)
+    }
+
+    /** 占下一个没用过的名字：a.mp4、a (1).mp4、a (2).mp4…（createNewFile 是原子的，不会和别的下载抢到同一个） */
+    private fun createUnique(dir: File, name: String): File {
+        for (i in 0 until 1000) {
+            val f = File(dir, numberedName(name, i))
+            if (f.createNewFile()) return f
+        }
+        error("「${dir.name}」里同名文件太多：$name")
+    }
+
+    /** 第 [i] 个候选名：0 是原名，之后在扩展名前加「 (i)」（和安卓 10+ 媒体库一样） */
+    internal fun numberedName(name: String, i: Int): String {
+        if (i == 0) return name
+        val dot = name.lastIndexOf('.')
+        return if (dot > 0) "${name.substring(0, dot)} ($i)${name.substring(dot)}" else "$name ($i)"
+    }
+
+    /** 登记到媒体库：相册、文件管理能马上看到；返回 content:// 地址（历史记录、打开、分享都用它） */
+    @Suppress("DEPRECATION")
+    private fun register(ctx: Context, f: File, mime: String): Uri {
+        val r = ctx.contentResolver
+        val path = f.absolutePath
+        val files = MediaStore.Files.getContentUri("external")
+        // 同一路径以前登记过（文件被别的 App 删了、行还在）：用那一行，不重复插
+        val old = runCatching {
+            r.query(files, arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.DATA}=?", arrayOf(path), null)
+                ?.use { if (it.moveToFirst()) it.getLong(0) else null }
+        }.getOrNull()
+        val uri = if (old != null) android.content.ContentUris.withAppendedId(files, old) else runCatching {
+            val collection = when {
+                mime.startsWith("video/") -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                mime.startsWith("audio/") -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                mime.startsWith("image/") -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                else -> files
+            }
+            r.insert(collection, ContentValues().apply {
+                put(MediaStore.MediaColumns.DATA, path)
+                put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                put(MediaStore.MediaColumns.TITLE, f.nameWithoutExtension)
+                put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                put(MediaStore.MediaColumns.SIZE, f.length())
+            })
+        }.getOrNull()
+        // 再扫一遍补上时长、分辨率这些；插不进去时等扫描给的地址
+        if (uri != null) {
+            runCatching { MediaScannerConnection.scanFile(ctx.applicationContext, arrayOf(path), arrayOf(mime), null) }
+            return uri
+        }
+        return scanForUri(ctx, path, mime) ?: Uri.fromFile(f)       // 实在拿不到：文件已经存好了，先用文件地址
+    }
+
+    /** 等媒体库扫描完给地址，最多等 10 秒（不在主线程调用时才会等） */
+    private fun scanForUri(ctx: Context, path: String, mime: String): Uri? {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var got: Uri? = null
+        runCatching {
+            MediaScannerConnection.scanFile(ctx.applicationContext, arrayOf(path), arrayOf(mime)) { _, u -> got = u; latch.countDown() }
+        }.onFailure { return null }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return null
+        latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        return got
+    }
+
     internal fun publishPending(write: () -> Unit, publish: () -> Int, discard: () -> Unit) {
         try {
             write()
@@ -335,6 +438,7 @@ object Storage {
         "ts" -> "video/mp2t"
         "m4a" -> "audio/mp4"
         "mp3" -> "audio/mpeg"
+        "flac" -> "audio/flac"
         "jpg", "jpeg" -> "image/jpeg"
         "webp" -> "image/webp"
         "png" -> "image/png"
