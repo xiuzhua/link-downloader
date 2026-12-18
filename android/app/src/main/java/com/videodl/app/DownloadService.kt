@@ -127,6 +127,11 @@ object Notifier {
         ctx, 0, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    /** 合并、转换的百分比（FFmpeg 报了进度才有） */
+    private fun percent(task: DownloadTask) =
+        if ((task.status == TaskStatus.MERGING || task.status == TaskStatus.CONVERTING) && task.progress in 0.001f..0.999f)
+            " ${(task.progress * 100).toInt()}%" else "…"
+
     private fun doneOf(done: Long, total: Long) = (if (done > 0) "${fmtSize(done)} / " else "") + fmtSize(total)
 
     fun progress(ctx: Context, active: List<DownloadTask>): Notification {
@@ -152,8 +157,9 @@ object Notifier {
         }
         val one = if (pan.isEmpty()) active.singleOrNull() else null
         val text = when {
-            one?.status == TaskStatus.MERGING -> "合并音视频…"
-            one?.status == TaskStatus.CONVERTING -> if (one.stage == "转成 GIF") "转成 GIF…" else "转换为 MP4…"
+            one?.status == TaskStatus.MERGING -> "合并音视频" + percent(one)
+            one?.status == TaskStatus.CONVERTING ->
+                (if (one.stage in listOf("转成 GIF", "提取音轨", "转成 MP3", "转存 FLAC")) one.stage else "转换为 MP4") + percent(one)
             one?.status == TaskStatus.BURNING -> "生成弹幕版 ${(one.progress * 100).toInt()}%"
             one?.status == TaskStatus.SAVING -> "保存到下载文件夹…"
             one?.status == TaskStatus.FINISHING -> "正在收尾…"
@@ -163,7 +169,7 @@ object Notifier {
                 active.count { it.status == TaskStatus.BURNING }.takeIf { it > 0 }?.let { "$it 个正在生成弹幕版" },
             ).joinToString("  ·  ").ifEmpty { "等待中" }
         }
-        val pct = if (one?.status == TaskStatus.BURNING) (one.progress * 100).toInt()
+        val pct = if (one?.status == TaskStatus.BURNING || (one != null && percent(one) != "…")) (one!!.progress * 100).toInt()
                   else if (total > 0) (done * 100 / total).toInt().coerceIn(0, 100) else 0
         return NotificationCompat.Builder(ctx, CH_PROGRESS)
             .setSmallIcon(R.drawable.ic_stat_download)

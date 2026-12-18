@@ -3,6 +3,7 @@ package com.videodl.app
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.os.Build
 import java.io.File
@@ -83,9 +84,13 @@ object Muxer {
     }
 
     /** webm = true：VP9 + Opus 合并成 WebM（MP4 装不了 VP9）。返回要告诉用户的话（没有就是空的） */
-    fun merge(video: File, audio: File, out: File, webm: Boolean = false, isCancelled: () -> Boolean = { false }): String {
-        val system = { mux(listOf(video to "video/", audio to "audio/"), out, webm = webm, isCancelled = isCancelled) }
-        val join = { withFfmpeg(out, { Ffmpeg.merge(video, audio, out, webm, isCancelled) }, system) }
+    fun merge(video: File, audio: File, out: File, webm: Boolean = false, expectedUs: Long = 0,
+              onProgress: ((Float) -> Unit)? = null, isCancelled: () -> Boolean = { false }): String {
+        // 合并前先量好两个文件有多长：合并出来的短了一截（系统合并器到 4GB 或读到坏数据会悄悄停下）就算失败，不能当成功存下去
+        val want = maxOf(lengthUs(video), lengthUs(audio))
+        val total = if (want > 0) want else expectedUs
+        val system = { mux(listOf(video to "video/", audio to "audio/"), out, webm = webm, isCancelled = isCancelled); verify(out, want) }
+        val join = { withFfmpeg(out, { Ffmpeg.merge(video, audio, out, webm, total, onProgress, isCancelled); verify(out, want) }, system) }
         val dolby = if (webm) null else DolbyVision.find(video)
         if (dolby == null) {
             join()
@@ -124,11 +129,66 @@ object Muxer {
     }
 
     /** 把一个文件里的视频轨和音频轨原样装进 MP4。audioOnly：文件里只有声音 */
-    fun remux(input: File, out: File, audioOnly: Boolean = false, isCancelled: () -> Boolean = { false }) =
-        withFfmpeg(out, { Ffmpeg.remux(input, out, audioOnly, isCancelled) }) {
+    fun remux(input: File, out: File, audioOnly: Boolean = false, expectedUs: Long = 0, onProgress: ((Float) -> Unit)? = null,
+              isCancelled: () -> Boolean = { false }) {
+        // TS 的时长系统常常量不准：再拿网站给的时长对一下（网站的不一定准，放宽到差 5% 且超过 10 秒才算短）
+        val want = lengthUs(input)
+        // 只要声音时，原文件的长度可能是画面的（比声音长几秒），只按网站的时长粗查
+        val check = { if (!audioOnly) verify(out, want); verifyLoose(out, expectedUs) }
+        withFfmpeg(out, { Ffmpeg.remux(input, out, audioOnly, if (want > 0) want else expectedUs, onProgress, isCancelled); check() }) {
             mux(if (audioOnly) listOf(input to "audio/") else listOf(input to "video/", input to "audio/"), out,
                 audioOptional = !audioOnly, isCancelled = isCancelled)
+            check()
         }
+    }
+
+    /** 做出来的文件比原来短了一截 */
+    class Short(message: String) : Exception(message)
+
+    /** 多长（微秒），读不出来是 0。取系统给的几个数里最大的 */
+    fun lengthUs(file: File): Long {
+        if (!file.isFile) return 0
+        val meta = runCatching {
+            MediaMetadataRetriever().run {
+                try {
+                    setDataSource(file.path)
+                    (extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) * 1000
+                } finally {
+                    runCatching { release() }
+                }
+            }
+        }.getOrDefault(0L)
+        val tracks = runCatching {
+            val ex = MediaExtractor()
+            try {
+                ex.setDataSource(file.path)
+                (0 until ex.trackCount).maxOfOrNull { i ->
+                    ex.getTrackFormat(i).let { if (it.containsKey(MediaFormat.KEY_DURATION)) it.getLong(MediaFormat.KEY_DURATION) else 0L }
+                } ?: 0L
+            } finally {
+                ex.release()
+            }
+        }.getOrDefault(0L)
+        return maxOf(meta, tracks)
+    }
+
+    /** 原文件量得出时长 [wantUs]：做出来的短了 3 秒以上、又超过 2% 就报错 */
+    private fun verify(out: File, wantUs: Long) {
+        if (wantUs <= 0) return
+        val got = lengthUs(out)
+        if (got > 0 && got < wantUs - maxOf(3_000_000L, wantUs / 50)) throw Short("合并 / 转换后只剩 ${clock(got)}，原文件有 ${clock(wantUs)}")
+    }
+
+    private fun verifyLoose(out: File, expectedUs: Long) {
+        if (expectedUs <= 0) return
+        val got = lengthUs(out)
+        if (got > 0 && got < expectedUs - maxOf(10_000_000L, expectedUs / 20)) throw Short("转换后只剩 ${clock(got)}，视频有 ${clock(expectedUs)}")
+    }
+
+    fun clock(us: Long): String {
+        val s = us / 1_000_000
+        return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+    }
 
     /** 先用 FFmpeg 做 [ffmpeg]；没有 FFmpeg、或者它出错了，删掉做了一半的 [out]，用系统的办法 [system] 再做一次 */
     private fun withFfmpeg(out: File, ffmpeg: () -> Unit, system: () -> Unit) {
@@ -141,6 +201,15 @@ object Muxer {
             } catch (e: Exception) {
                 android.util.Log.w("Muxer", "FFmpeg 失败，改用系统 MediaMuxer：${e.message}")
                 out.delete()
+                try {
+                    system()
+                } catch (e2: CancellationException) {
+                    throw e2
+                } catch (e2: Exception) {
+                    out.delete()
+                    throw Exception(e.message ?: e2.message, e2)        // 告诉用户的是 FFmpeg 的原因（它更常说到点子上）
+                }
+                return
             }
         }
         system()
@@ -158,6 +227,8 @@ object Muxer {
     private fun isAdts(file: File): Boolean = runCatching {
         file.inputStream().use { it.read() == 0xFF && it.read() and 0xF6 == 0xF0 }
     }.getOrDefault(false)
+
+    private const val SYSTEM_MAX = 4_000_000_000L      // 比 4GB 少一点，留给索引
 
     private val ADTS_RATES = intArrayOf(96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350)
 
@@ -186,6 +257,9 @@ object Muxer {
     /** isCancelled：每写几十个样本问一次，用户点了「取消」就停下（抛 CancellationException，输出文件由调用方删掉） */
     private fun mux(inputs: List<Pair<File, String>>, out: File, audioOptional: Boolean = false, webm: Boolean = false,
                     isCancelled: () -> Boolean = { false }) {
+        // 系统合并器用 32 位位置写文件：到 4GB 就悄悄停下，后面的全丢了，也不报错（2 小时的高清视频常常超过）。宁可报错
+        val bytes = inputs.map { it.first }.distinct().sumOf { it.length() }
+        if (bytes > SYSTEM_MAX) error("文件超过 4GB，手机系统自带的合并会把后面截掉，没有合并")
         val muxer = MediaMuxer(out.path, if (webm) MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM
                                          else MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val sources = mutableListOf<Source>()

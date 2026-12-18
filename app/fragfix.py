@@ -228,6 +228,8 @@ def strip_id3(path):
         if len(h) < 10 or h[:3] != b'ID3' or h[3] not in (2, 3, 4) or any(x & 0x80 for x in h[6:]):
             return 0
         end = i + 10 + (h[6] << 21 | h[7] << 14 | h[8] << 7 | h[9]) + (10 if h[5] & 0x10 else 0)
+        if end > len(d):            # 说的长度超过了文件结尾：是声音里碰巧长得像标签的几个字节，不是标签（以前会把后面整个丢掉）
+            return 0
         n = d[end:end + 3]
         ok = not n or n == b'ID3' or (len(n) > 1 and n[0] == 0xFF and n[1] & 0xE0 == 0xE0) or n[:2] == b'\x0b\x77'
         return end if ok else 0

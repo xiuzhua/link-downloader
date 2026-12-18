@@ -25,12 +25,21 @@ import coil3.compose.AsyncImage
 // ================================================================ 下载进度
 
 @Composable
+/** 合并、转换时 FFmpeg 报了进度就显示百分比，没报（系统合并器、读不出时长）就是转圈 */
+private fun workPercent(task: DownloadTask) = if (task.progress in 0.001f..0.999f) " ${(task.progress * 100).toInt()}%" else "…"
+
+private fun workIndeterminate(task: DownloadTask) = when (task.status) {
+    TaskStatus.MERGING, TaskStatus.CONVERTING -> task.progress !in 0.001f..0.999f
+    TaskStatus.SAVING, TaskStatus.FINISHING -> true
+    else -> false
+}
+
 private fun taskStatus(task: DownloadTask): Pair<String, Color> =
     if (task.cancelling && task.active) "正在取消…" to P.text3 else when (task.status) {
     TaskStatus.QUEUED -> "等待中" to P.text3
     TaskStatus.RUNNING -> ("${(task.progress * 100).toInt()}%" + if (task.stage.isNotEmpty()) " · ${task.stage}" else "") to P.brand
-    TaskStatus.MERGING -> "合并音视频…" to P.info
-    TaskStatus.CONVERTING -> (if (task.stage in listOf("转成 GIF", "提取音轨")) task.stage + "…" else "转换为 MP4…") to P.info
+    TaskStatus.MERGING -> "合并音视频${workPercent(task)}" to P.info
+    TaskStatus.CONVERTING -> ((if (task.stage in listOf("转成 GIF", "提取音轨", "转成 MP3", "转存 FLAC")) task.stage else "转换为 MP4") + workPercent(task)) to P.info
     TaskStatus.BURNING -> ("生成弹幕版 ${(task.progress * 100).toInt()}%" + if (task.stage.isNotEmpty()) " · ${task.stage}" else "") to P.accent
     TaskStatus.SAVING -> "保存到下载文件夹…" to P.info
     TaskStatus.FINISHING -> "正在收尾…" to P.info
@@ -107,7 +116,7 @@ internal fun TaskLine(task: DownloadTask, vm: MainViewModel) {
         }
         Spacer(Modifier.height(4.dp))
         ProgressLine(if (task.status == TaskStatus.DONE) 1f else task.progress, taskBarColor(task),
-            indeterminate = task.status in setOf(TaskStatus.MERGING, TaskStatus.CONVERTING, TaskStatus.SAVING, TaskStatus.FINISHING))
+            indeterminate = workIndeterminate(task))
         TaskMessage(task)
     }
 }
@@ -174,7 +183,7 @@ private fun TaskCard(task: DownloadTask, vm: MainViewModel) {
         }
         Spacer(Modifier.height(10.dp))
         ProgressLine(if (task.status == TaskStatus.DONE) 1f else task.progress, taskBarColor(task), height = 6.dp,
-            indeterminate = task.status in setOf(TaskStatus.MERGING, TaskStatus.CONVERTING, TaskStatus.SAVING, TaskStatus.FINISHING))
+            indeterminate = workIndeterminate(task))
         val (status, color) = taskStatus(task)
         Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

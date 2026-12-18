@@ -65,8 +65,7 @@ object Ffmpeg {
             code = runCatching { p.exitValue() }.getOrNull()
             if (code != null) break
             if (isCancelled()) {
-                p.destroy()
-                runCatching { p.waitFor() }
+                stop(p)
                 throw CancellationException("已取消")
             }
             Thread.sleep(100)
@@ -80,16 +79,22 @@ object Ffmpeg {
         }
     }
 
-    /** 分开下载的视频和声音装进一个文件（不重新编码）。[webm]：VP9 / AV1 + Opus 存成 WebM */
-    fun merge(video: File, audio: File, out: File, webm: Boolean, isCancelled: () -> Boolean) =
-        run(listOf("-i", video.path, "-i", audio.path, "-map", "0:v:0", "-map", "1:a:0", "-c", "copy") +
-            container(out, webm) + out.path, isCancelled = isCancelled)
+    /**
+     * 分开下载的视频和声音装进一个文件（不重新编码，只是搬数据，快慢看存储读写速度，多开线程也不会更快）。
+     * [webm]：VP9 / AV1 + Opus 存成 WebM。[durationUs] + [onProgress]：报进度
+     */
+    fun merge(video: File, audio: File, out: File, webm: Boolean, durationUs: Long = 0, onProgress: ((Float) -> Unit)? = null,
+              isCancelled: () -> Boolean) =
+        run(source(video) + source(audio) + listOf("-map", "0:v:0", "-map", "1:a:0", "-c", "copy") +
+            container(out, webm, video.length() + audio.length()) + out.path, durationUs, onProgress, isCancelled)
 
     /** 一个文件重新装进 MP4（HLS 的 TS → MP4）。[audioOnly]：只要声音，存成 M4A */
-    fun remux(input: File, out: File, audioOnly: Boolean, isCancelled: () -> Boolean) =
-        run(listOf("-i", input.path) +
-            (if (audioOnly) listOf("-map", "0:a:0", "-vn") else listOf("-map", "0:v:0", "-map", "0:a:0?")) +
-            listOf("-c", "copy", "-dn", "-sn") + container(out, false) + out.path, isCancelled = isCancelled)
+    fun remux(input: File, out: File, audioOnly: Boolean, durationUs: Long = 0, onProgress: ((Float) -> Unit)? = null,
+              isCancelled: () -> Boolean) =
+        run(source(input) +
+            (if (audioOnly) listOf("-map", "0:a:0", "-vn") else listOf("-map", "0:v:0?", "-map", "0:a:0?")) +
+            listOf("-c", "copy", "-dn", "-sn") + container(out, false, input.length()) + out.path,
+            durationUs, onProgress, isCancelled)
 
     /**
      * 只要声音，转成 [format]：flac（无损音轨转存，不重新编码）、m4a（AAC 原样装进 M4A）、mp3（LAME，V0 最高音质的可变码率）。
@@ -102,11 +107,33 @@ object Ffmpeg {
             "m4a" -> listOf("-c:a", "copy", "-f", "ipod", "-movflags", "+faststart")
             else -> throw Failed("不支持转成 $format")
         }
-        run(listOf("-i", input.path, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "0") + codec + out.path,
+        run(source(input) + listOf("-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "0") + codec + out.path,
             durationUs, onProgress, isCancelled)
     }
 
-    private fun container(out: File, webm: Boolean) =
-        if (webm || out.extension == "webm") listOf("-f", "webm")
-        else listOf("-f", if (out.extension == "m4a") "ipod" else "mp4", "-movflags", "+faststart")
+    /** 码率很高的 TS（几十 MB/s）开头 5 MB 里找不全声音参数，会报「sample rate not set」：多看一些 */
+    private fun source(file: File) = listOf("-probesize", "50M", "-analyzeduration", "10M", "-i", file.path)
+
+    /**
+     * faststart 把索引挪到文件开头，要把整个文件再读写一遍：几 GB 的视频在手机上要多花几十秒，进度还停在 100% 不动。
+     * 只给小文件做（放在手机里看用不着它，大文件不做）
+     */
+    private fun container(out: File, webm: Boolean, inputBytes: Long): List<String> {
+        if (webm || out.extension == "webm") return listOf("-f", "webm")
+        val format = listOf("-f", if (out.extension == "m4a") "ipod" else "mp4")
+        return if (inputBytes in 1 until FASTSTART_MAX) format + listOf("-movflags", "+faststart") else format
+    }
+
+    private const val FASTSTART_MAX = 1L shl 30
+
+    /** 结束进程：先正常结束，3 秒还没退出（比如正在挪索引）就强制结束 */
+    private fun stop(p: Process) {
+        p.destroy()
+        repeat(30) {
+            if (runCatching { p.exitValue() }.isSuccess) return
+            Thread.sleep(100)
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) p.destroyForcibly()
+        runCatching { p.waitFor() }
+    }
 }

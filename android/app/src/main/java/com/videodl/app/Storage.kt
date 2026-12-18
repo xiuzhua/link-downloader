@@ -161,6 +161,8 @@ object Storage {
     }
 
     private fun copy(src: File, out: java.io.OutputStream, isCancelled: () -> Boolean) {
+        // 写进去的是真文件（系统给的一般都是）：让系统内核直接拷，几 GB 的视频比一块块读写快不少。不行再按老办法
+        if (out is java.io.FileOutputStream && kernelCopy(src, out, isCancelled)) return
         src.inputStream().use { input ->
             val buf = ByteArray(1 shl 20)
             while (true) {
@@ -170,6 +172,32 @@ object Storage {
                 out.write(buf, 0, n)
             }
         }
+    }
+
+    /** 用 FileChannel.transferTo 拷（安卓上走 sendfile）。一次 64MB，中间看用户有没有取消。没拷动一个字节就返回 false 交给老办法 */
+    private fun kernelCopy(src: File, out: java.io.FileOutputStream, isCancelled: () -> Boolean): Boolean {
+        val target = out.channel
+        val start = runCatching { target.position() }.getOrNull() ?: return false       // 管道之类不能定位的：用老办法
+        java.io.FileInputStream(src).channel.use { input ->
+            val size = input.size()
+            var pos = 0L
+            while (pos < size) {
+                if (isCancelled()) throw java.util.concurrent.CancellationException("已取消")
+                val n = try {
+                    input.transferTo(pos, minOf(64L shl 20, size - pos), target)
+                } catch (e: java.io.IOException) {
+                    if (pos == 0L && runCatching { target.position() }.getOrNull() == start) return false     // 一个字节都没写：换老办法
+                    throw e
+                }
+                if (n <= 0) {
+                    if (pos == 0L) return false
+                    error("拷贝中断（${pos}/${size}）")
+                }
+                pos += n
+            }
+            if (target.position() - start != size) error("拷贝不完整（${target.position() - start}/${size}）")
+        }
+        return true
     }
 
     /** 在自选文件夹（下面的 subPath 子文件夹，没有就建）里新建文件并写入；同名时系统会自动加「 (1)」 */

@@ -278,27 +278,38 @@ object DownloadRepo {
                     }
                     var ext = r.optString("ext", "mp4")
                     var mergeNote = ""
+                    val expectedUs = (r.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 } ?: 0.0).times(1_000_000).toLong()
+                    // 合并、转换的进度（FFmpeg 报的）：只在这两个阶段写，下载的回调晚到了也不会盖掉
+                    val workProgress: (Float) -> Unit = { f ->
+                        scope.launch(Dispatchers.Main) {
+                            if (task.status == TaskStatus.MERGING || task.status == TaskStatus.CONVERTING) task.progress = f
+                        }
+                    }
+                    suspend fun startStep(status: String) {
+                        setStatus(task, status)
+                        withContext(Dispatchers.Main) { task.progress = 0f }
+                    }
                     var output = if (files.size == 2) {
-                        setStatus(task, TaskStatus.MERGING)
+                        startStep(TaskStatus.MERGING)
                         val webm = ext == "webm"          // YouTube 2K/4K 的 VP9 只能合并成 WebM
                         File(work, if (webm) "merged.webm" else "merged.mp4").also {
-                            mergeNote = Muxer.merge(files[0], files[1], it, webm, isCancelled = stop)
+                            mergeNote = Muxer.merge(files[0], files[1], it, webm, expectedUs, workProgress, isCancelled = stop)
                             ext = if (webm) "webm" else "mp4"
                         }
                     } else files[0]
                     // HLS 下载得到的往往是 MPEG-TS（哪怕名字叫 .mp4）：重新封装成标准 MP4，相册缩略图、拖动进度都正常
                     if (r.optBoolean("extractAudio")) {
-                        setStatus(task, TaskStatus.CONVERTING)
+                        startStep(TaskStatus.CONVERTING)
                         withContext(Dispatchers.Main) { task.stage = "提取音轨" }
                         val audio = File(work, "track.m4a")
-                        Muxer.remux(output, audio, audioOnly = true, isCancelled = stop)
+                        Muxer.remux(output, audio, audioOnly = true, expectedUs = expectedUs, onProgress = workProgress, isCancelled = stop)
                         output = audio
                         ext = "m4a"
                     } else if (files.size == 1 && Muxer.isMpegTs(output)) {
-                        setStatus(task, TaskStatus.CONVERTING)
+                        startStep(TaskStatus.CONVERTING)
                         val mp4 = File(work, "remux.mp4")
                         try {
-                            Muxer.remux(output, mp4, isCancelled = stop)
+                            Muxer.remux(output, mp4, expectedUs = expectedUs, onProgress = workProgress, isCancelled = stop)
                             output = mp4
                             ext = "mp4"
                         } catch (e: CancellationException) {
@@ -306,16 +317,18 @@ object DownloadRepo {
                         } catch (e: Exception) {
                             mp4.delete()
                             ext = "ts"        // 封装不了就按实际格式保存，文件名和内容一致
+                            if (e is Muxer.Short) mergeNote = "转成 MP4 不完整（${e.message}），已按原格式存成 .ts，PotPlayer、VLC 能放"
                         }
                     }
                     // 只要声音、转成 FLAC / MP3：用 FFmpeg（FLAC 不重新编码；MP3 用 LAME）。转不了就算下载失败，已下载的留着可以重试
                     val convert = r.optString("convert")
                     if (convert.isNotEmpty()) {
-                        setStatus(task, TaskStatus.CONVERTING)
+                        startStep(TaskStatus.CONVERTING)
                         withContext(Dispatchers.Main) { task.stage = if (convert == "mp3") "转成 MP3" else "转存 FLAC" }
                         val audio = File(work, "audio.$convert")
                         try {
-                            Ffmpeg.toAudio(output, audio, convert, isCancelled = stop)
+                            val len = Muxer.lengthUs(output).takeIf { it > 0 } ?: expectedUs
+                            Ffmpeg.toAudio(output, audio, convert, len, workProgress, isCancelled = stop)
                         } catch (e: CancellationException) {
                             audio.delete()
                             throw e

@@ -165,6 +165,14 @@ class SeparateHlsAudioTest(unittest.TestCase):
         with open(path, 'wb') as f:
             f.write(tag + b'not audio')                         # 后面不是声音：不动
         self.assertEqual(fragfix.strip_id3(path), 0)
+        # 声音里碰巧有「ID3」加上像样的长度、长度又超过了文件结尾：不是标签，后面的声音一个字节都不能丢
+        fake = b'ID3\x04\x00\x00\x7f\x7f\x7f\x7f'
+        body = b'\xff\xf1' + b'a' * 1000 + fake + b'b' * 5000
+        with open(path, 'wb') as f:
+            f.write(tag + body)
+        self.assertEqual(fragfix.strip_id3(path), 1)
+        with open(path, 'rb') as f:
+            self.assertEqual(f.read(), body)
 
     def test_storyboards_are_not_audio(self):
         self.assertFalse(core._is_audio({'vcodec': 'none', 'acodec': 'none', 'ext': 'mhtml'}))

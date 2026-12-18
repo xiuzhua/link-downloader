@@ -135,6 +135,7 @@ def download(key, index, out_dir, callback, want_subs=True, pick=''):
                            'fallback': opt.tag if cand is not opt else '', 'note': frag.note(info.get('duration')),
                            'ext': ext or 'mp4', 'nodes': nodes, 'extractAudio': cand.convert == 'm4a',
                            'convert': cand.convert if cand.convert in ('flac', 'mp3') else '',      # Kotlin 用 FFmpeg 转
+                           'duration': info.get('duration') if isinstance(info.get('duration'), (int, float)) else 0,   # 合并后核对有没有变短
                            **({'gif': cand.limit} if cand.convert == 'gif' else {})}, ensure_ascii=False)
     return json.dumps({'error': core.friendly_error(first_error, info.get('webpage_url'))[0]}, ensure_ascii=False)
 
