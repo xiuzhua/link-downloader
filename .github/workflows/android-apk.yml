@@ -1,0 +1,53 @@
+# 测试用：编一个安卓 debug 安装包（CI 临时调试签名，不能覆盖正式版，需要先卸载再装）
+name: 安卓测试包
+
+on:
+  push:
+    branches: ['android7-**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: 编译安卓 debug 安装包
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: pan/go.mod
+          cache-dependency-path: pan/go.sum
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: 安装编译引擎指定的 NDK
+        run: |
+          ndk=$(awk -F'"' '/^    ndkVersion = "/ { print $2 }' android/app/build.gradle.kts)
+          test -n "$ndk"
+          test -d "$ANDROID_HOME/ndk/$ndk" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"
+      - name: 编译（含 FFmpeg、网盘引擎）和单元测试
+        working-directory: android
+        env:
+          GRADLE_OPTS: -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8
+        run: sh gradlew :app:assembleDebug :app:testDebugUnitTest --no-daemon --console=plain
+      - name: 整理安装包
+        run: |
+          ver=$(awk -F'"' '/versionName = "/ { print $2 }' android/app/build.gradle.kts)
+          apk=$(find android/app/build -name '*.apk' -path '*debug*' | head -1)
+          test -n "$apk"
+          mkdir -p out
+          cp "$apk" "out/LinkDownloader-${ver}-android7-debug.apk"
+          unzip -l "$apk" | grep -E 'lib/.*\.so' || true
+          sha256sum out/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LinkDownloader-android7-debug-apk
+          path: out/*.apk
