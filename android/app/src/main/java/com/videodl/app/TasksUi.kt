@@ -24,7 +24,6 @@ import coil3.compose.AsyncImage
 
 // ================================================================ 下载进度
 
-@Composable
 /** 合并、转换时 FFmpeg 报了进度就显示百分比，没报（系统合并器、读不出时长）就是转圈 */
 private fun workPercent(task: DownloadTask) = if (task.progress in 0.001f..0.999f) " ${(task.progress * 100).toInt()}%" else "…"
 
@@ -34,6 +33,7 @@ private fun workIndeterminate(task: DownloadTask) = when (task.status) {
     else -> false
 }
 
+@Composable
 private fun taskStatus(task: DownloadTask): Pair<String, Color> =
     if (task.cancelling && task.active) "正在取消…" to P.text3 else when (task.status) {
     TaskStatus.QUEUED -> "等待中" to P.text3
