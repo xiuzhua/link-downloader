@@ -1,5 +1,6 @@
 package com.videodl.app
 
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.ContentUris
 import android.content.Context
@@ -419,6 +420,7 @@ class PlayerActivity : ComponentActivity() {
     }
 
     /** 平板接键盘、蓝牙遥控、电脑投屏时用键盘控制。音量键不管，还是系统的 */
+    @SuppressLint("RestrictedApi")    // 重写的是 Activity 的公开方法，androidx 在自己那层标了限制，代码检查误报
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_DOWN && state.problem.isEmpty()) when (event.keyCode) {
             KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> { if (event.repeatCount == 0) actions.toggle(); return true }
