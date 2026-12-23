@@ -210,6 +210,8 @@ internal fun BackgroundRows(vm: MainViewModel) {
         subtitleColor = if (vm.bgUnrestricted) P.ok else P.warn, onClick = if (vm.bgUnrestricted) null else ({ requestUnrestricted(ctx, vm) })) {
         if (!vm.bgUnrestricted) Text("去开启", color = P.accent, fontSize = 14.sp)
     }
+    HuaweiRows(vm)
+    NotificationRow(vm)
     SettingsRow(LineIcons.Signal, "用移动数据时", when (NetGuard.mode) {
             "continue" -> "照常下载：换到移动数据也不暂停（注意流量）"
             "wifi" -> "只用 Wi-Fi 下载：换到移动数据就暂停，连上 Wi-Fi 后自动继续"
@@ -660,7 +662,8 @@ internal fun richText(text: String): androidx.compose.ui.text.AnnotatedString = 
 internal fun BatteryDialog(vm: MainViewModel) {
     val ctx = LocalContext.current
     VdAlert(title = "让后台下载不被限速？",
-        text = "很多手机锁屏后会限制后台 App 的网速，下载会变得很慢。\n\n点「去开启」，在弹出的窗口里选「允许」即可。之后也可以在「设置」里开启。",
+        text = "很多手机锁屏后会限制后台 App 的网速，下载会变得很慢。\n\n点「去开启」，在弹出的窗口里选「允许」即可。之后也可以在「设置」里开启。" +
+            (if (Huawei.isHuawei) "\n\n华为手机还要多设一处：设置 → 后台与网站登录 →「华为手机：锁屏后不被关掉」。" else ""),
         confirm = "去开启", dismiss = "以后再说", onConfirm = { vm.askBattery = false; requestUnrestricted(ctx, vm) },
         onDismiss = { vm.askBattery = false })
 }
