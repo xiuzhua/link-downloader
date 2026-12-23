@@ -91,8 +91,8 @@ object AvatarStore {
 
     /** 从相册选的图片：按 EXIF 方向转正，太大的先缩小。 */
     fun decode(ctx: Context, uri: Uri): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT < 28) return@runCatching OldApi.decodeImage(ctx, uri, SRC_MAX)
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
+        if (Build.VERSION.SDK_INT < 28) OldApi.decodeImage(ctx, uri, SRC_MAX)      // 安卓 9 以前没有 ImageDecoder
+        else ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { decoder, info, _ ->
             val w = info.size.width
             val h = info.size.height
             val m = max(w, h)

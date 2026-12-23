@@ -106,7 +106,7 @@ object NetGuard {
             }
         }
         runCatching {
-            if (onMain) cm.registerDefaultNetworkCallback(callback, main) else cm.registerDefaultNetworkCallback(callback)
+            if (Build.VERSION.SDK_INT >= 26) cm.registerDefaultNetworkCallback(callback, main) else cm.registerDefaultNetworkCallback(callback)
         }.onFailure { Log.w(TAG, "监听网络失败", it) }
     }
 
