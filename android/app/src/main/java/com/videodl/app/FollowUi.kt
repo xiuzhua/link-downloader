@@ -282,6 +282,10 @@ internal fun BackgroundHintDialog(vm: MainViewModel) {
                 Text("App 不在前台时，手机系统常常拦着后台的闹钟和任务。要按时检查、按时开始，请：\n$text",
                     color = P.text2, fontSize = 14.sp, lineHeight = 21.sp)
                 if (!vm.follow.exactAllowed) TextButton(onClick = { openExactAlarmSettings(ctx) }) { Text("去允许精确定时", color = P.accent) }
+                // 华为（鸿蒙 4 及以下、EMUI）：电池优化管不到「应用启动管理」，直接带过去（Huawei.kt）
+                if (Huawei.isHuawei) TextButton(onClick = {
+                    if (!Huawei.openLaunchManager(ctx)) vm.toast("没能直接打开，请在系统设置里搜「应用启动管理」")
+                }) { Text("去「应用启动管理」", color = P.accent) }
             }
         },
         confirmButton = {

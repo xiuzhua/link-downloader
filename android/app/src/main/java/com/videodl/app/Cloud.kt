@@ -526,7 +526,7 @@ fun CloudGuideDialog(vm: MainViewModel) {
     val ctx = LocalContext.current
     val g = remember { vm.cloud.guide() }
     Dialog(onDismissRequest = { vm.cloud.showGuide = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f), shape = RoundedCornerShape(22.dp), color = P.surface) {
+        Surface(Modifier.widthIn(max = Wide.PAGE).fillMaxWidth(0.94f).fillMaxHeight(0.88f), shape = RoundedCornerShape(22.dp), color = P.surface) {
             Column {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp)) {
                     Text("谷歌云盘 · 使用教程", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = P.text)

@@ -60,6 +60,8 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 长按桌面图标：「粘贴并解析」 -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
             <!-- 在抖音、B站等 App 里点「分享」可以直接选择本应用 -->
             <intent-filter android:label="解析下载">
                 <action android:name="android.intent.action.SEND" />
@@ -111,6 +113,25 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- 内置播放器。转屏、折叠屏开合、分屏改大小时不重建界面，画面不断 -->
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="false"
+            android:theme="@style/PlayerTheme"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|fontScale" />
+
+        <!-- 下拉栏（鸿蒙的控制中心）里的按钮「粘贴并解析」。只有系统能绑定 -->
+        <service
+            android:name=".PasteTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_paste"
+            android:label="@string/shortcut_paste"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- 在 App 里看导出的评论存档网页 -->
         <activity

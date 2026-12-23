@@ -1,6 +1,5 @@
 package com.videodl.app
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,17 +44,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-private fun clipboardText(ctx: Context): String {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    return cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-}
-
-// ================================================================ 侧边栏（像 Claude 手机版：打开时占满整个屏幕）
+// ================================================================ 侧边栏（像 Claude 手机版：打开时占满整个屏幕；平板上只占左边一条）
 
 @Composable
 internal fun Drawer(vm: MainViewModel, page: String, onNavigate: (String) -> Unit, onNew: () -> Unit,
                    onSection: (Long) -> Unit, goHome: () -> Unit) {
-    Surface(color = P.bg, modifier = Modifier.fillMaxSize()) {
+    Surface(color = P.bg, modifier = if (Wide.now()) Modifier.fillMaxHeight().width(Wide.DRAWER) else Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp)) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spark(26.dp)
@@ -149,14 +143,14 @@ private fun RecentRow(h: HistoryRecord, vm: MainViewModel, goHome: () -> Unit) {
 }
 
 internal fun openRecord(ctx: Context, h: HistoryRecord, vm: MainViewModel) {
-    if (h.exists) openSaved(ctx, h.uri, vm)
+    if (h.exists) openSaved(ctx, h.uri, vm, h.title)
     else vm.toast("文件已被删除，可以长按选「重新解析」再下载一次")
 }
 
 /** 打开以前下载的文件：记录里没存类型，问系统（视频、音频、图文的图片、GIF 都有） */
-internal fun openSaved(ctx: Context, uri: String, vm: MainViewModel) {
+internal fun openSaved(ctx: Context, uri: String, vm: MainViewModel, title: String = "") {
     val u = Uri.parse(uri)
-    openUri(ctx, u, runCatching { ctx.contentResolver.getType(u) }.getOrNull() ?: "video/*", vm)
+    openUri(ctx, u, runCatching { ctx.contentResolver.getType(u) }.getOrNull() ?: "video/*", vm, title)
 }
 
 /** 一条下载记录的菜单（侧边栏、历史记录、搜索通用） */
@@ -164,7 +158,7 @@ internal fun openSaved(ctx: Context, uri: String, vm: MainViewModel) {
 internal fun RecordMenu(h: HistoryRecord, vm: MainViewModel, expanded: Boolean, onDismiss: () -> Unit, goHome: () -> Unit) {
     val ctx = LocalContext.current
     DropdownMenu(expanded, onDismiss, containerColor = P.surface, shape = RoundedCornerShape(14.dp)) {
-        if (h.exists) MenuItem(LineIcons.PlayCircle, "打开") { onDismiss(); openSaved(ctx, h.uri, vm) }
+        if (h.exists) MenuItem(LineIcons.PlayCircle, "打开") { onDismiss(); openSaved(ctx, h.uri, vm, h.title) }
         MenuItem(LineIcons.Info, "详细信息") { onDismiss(); vm.detailsOf = h }
         MenuItem(LineIcons.Edit, "重命名") { onDismiss(); vm.renaming = h }
         MenuItem(LineIcons.FolderMove, "移至分区") { onDismiss(); vm.moving = h }
@@ -308,7 +302,7 @@ private fun Composer(vm: MainViewModel, focus: FocusRequester) {
         uri?.let { vm.openTorrentFile(it) }
     }
     fun pasteAndParse() {
-        val clip = clipboardText(ctx)
+        val clip = PasteEntry.clipboardText(ctx)
         if (clip.isBlank()) vm.toast("剪贴板里没有文字，先去 App 里复制链接") else vm.submit(clip)
     }
     Surface(shape = RoundedCornerShape(26.dp), color = P.surface, border = BorderStroke(1.dp, P.border), shadowElevation = 3.dp,

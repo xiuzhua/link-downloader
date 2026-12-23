@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面菜单的字系统规定要放在资源里，不能直接写 -->
+    <string name="shortcut_paste">粘贴并解析</string>
+    <string name="shortcut_paste_long">解析刚复制的链接</string>
+</resources>

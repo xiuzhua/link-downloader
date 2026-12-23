@@ -208,7 +208,7 @@ fun CommentScreen(job: CommentJob, vm: MainViewModel) {
     BackHandler { vm.closeComments() }
 
     Dialog(onDismissRequest = { vm.closeComments() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(P.bg).systemBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().background(P.bg).systemBarsPadding().imePadding().centerPage()) {
             TopBar("抓取 ${job.pf} 评论", { vm.closeComments() })
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
                 Text(job.title.ifEmpty { job.url }, fontSize = 16.sp, color = P.text, maxLines = 2, overflow = TextOverflow.Ellipsis,

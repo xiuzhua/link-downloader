@@ -211,6 +211,8 @@ internal fun BackgroundRows(vm: MainViewModel) {
         if (!vm.bgUnrestricted) Text("去开启", color = P.accent, fontSize = 14.sp)
     }
     ScheduleRows(vm)           // 追更、定时下载（FollowUi.kt）
+    HuaweiRows(vm)
+    NotificationRow(vm)
     SettingsRow(LineIcons.Signal, "用移动数据时", when (NetGuard.mode) {
             "continue" -> "照常下载：换到移动数据也不暂停（注意流量）"
             "wifi" -> "只用 Wi-Fi 下载：换到移动数据就暂停，连上 Wi-Fi 后自动继续"
@@ -247,10 +249,10 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
     BackHandler(enabled = section != null) { section = null }
     val sections = listOf(
         Triple("personal", "个人与外观", LineIcons.User) to "头像、称呼、浅色 / 深色、字号与字体",
-        Triple("download", "下载", LineIcons.Download) to "清晰度偏好、HDR、字幕、封面、弹幕版",
+        Triple("download", "下载", LineIcons.Download) to "清晰度偏好、HDR、字幕、封面、弹幕版、保存位置、内置播放器",
         Triple("pan", "网盘与 Telegram", LineIcons.Folder) to "百度、夸克、123 云盘、PikPak 和 Telegram 账号，网盘下载速度",
         Triple("cloud", "谷歌云盘", LineIcons.CloudUp) to "把下载的文件备份到谷歌云盘",
-        Triple("background", "后台与网站登录", LineIcons.Globe) to "锁屏后继续下载、追更和定时下载、用移动数据时、导入网站登录信息",
+        Triple("background", "后台与网站登录", LineIcons.Globe) to "锁屏后继续下载、追更和定时下载、用移动数据时、下拉栏按钮、导入网站登录信息",
         Triple("core", "解析内核", LineIcons.Refresh) to "网站改版解析不了时，在这里更新",
         Triple("help", "新手帮助", LineIcons.Help) to "每个功能怎么用、常见问题、QQ 交流群",
         Triple("about", "关于", LineIcons.Info) to "版本、检查更新、QQ 群、GitHub",
@@ -350,6 +352,13 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
                 SettingsGroup { DownloadOptionRows(vm) }
                 Spacer(Modifier.height(16.dp))
                 SettingsGroup("保存位置") { SaveLocationRows(vm) }
+                SettingsGroup("播放") {
+                    SettingsRow(LineIcons.PlayCircle, "用内置播放器打开视频", if (PlayerPrefs.builtin(ctx))
+                            "点下载好的视频就在软件里放：能选倍速、接着上次看，一起下的字幕自动带上。播放时右上角可以换别的应用打开"
+                        else "点下载好的视频时，交给手机里别的播放器打开", subtitleIsTip = true, divider = false) {
+                        Switch(PlayerPrefs.builtin(ctx), { PlayerPrefs.setBuiltin(ctx, it) })
+                    }
+                }
             }
             if (section == "pan") {
                 LaunchedEffect(Unit) { vm.pan.refreshAccounts(check = true) }
@@ -359,7 +368,10 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
                 SettingsGroup("网盘下载") { PanSettingRows(vm) }
             }
             if (section == "cloud") SettingsGroup { CloudRows(vm) }
-            if (section == "background") SettingsGroup { BackgroundRows(vm) }
+            if (section == "background") {
+                SettingsGroup { BackgroundRows(vm) }
+                SettingsGroup("快捷入口") { PasteEntryRows(vm) }
+            }
             if (section == "core") SettingsGroup { CoreRows(vm) }
             if (section == "help") HelpContent(vm)
             if (section == "about") SettingsGroup {
@@ -654,7 +666,8 @@ internal fun richText(text: String): androidx.compose.ui.text.AnnotatedString = 
 internal fun BatteryDialog(vm: MainViewModel) {
     val ctx = LocalContext.current
     VdAlert(title = "让后台下载不被限速？",
-        text = "很多手机锁屏后会限制后台 App 的网速，下载会变得很慢。\n\n点「去开启」，在弹出的窗口里选「允许」即可。之后也可以在「设置」里开启。",
+        text = "很多手机锁屏后会限制后台 App 的网速，下载会变得很慢。\n\n点「去开启」，在弹出的窗口里选「允许」即可。之后也可以在「设置」里开启。" +
+            (if (Huawei.isHuawei) "\n\n华为手机还要多设一处：设置 → 后台与网站登录 →「华为手机：锁屏后不被关掉」。" else ""),
         confirm = "去开启", dismiss = "以后再说", onConfirm = { vm.askBattery = false; requestUnrestricted(ctx, vm) },
         onDismiss = { vm.askBattery = false })
 }

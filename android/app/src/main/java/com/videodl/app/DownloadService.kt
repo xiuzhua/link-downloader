@@ -230,7 +230,8 @@ object Notifier {
 
     fun done(ctx: Context, task: DownloadTask) {
         val uri = task.savedUri ?: return
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, task.mime)
+        val view = (if (PlayerLogic.handles(task.mime) && PlayerPrefs.builtin(ctx)) PlayerActivity.intent(ctx, uri, task.mime, task.title)
+            else Intent(Intent.ACTION_VIEW).setDataAndType(uri, task.mime))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         // 安卓 7～9 媒体库没登记上时是 file:// 地址，不能交给别的 App（会抛 FileUriExposedException）：点通知打开本软件
         val pi = runCatching { PendingIntent.getActivity(ctx, task.id.toInt(), view, PendingIntent.FLAG_IMMUTABLE) }.getOrElse { openApp(ctx) }

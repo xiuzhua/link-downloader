@@ -44,13 +44,24 @@ class MainActivity : ComponentActivity() {
         if (!granted) vm.toast("没有存储权限：下载的文件存不进手机，请在系统设置里允许本应用访问存储")
     }
 
+    /** 点了下拉栏按钮、桌面快捷方式「粘贴并解析」 */
+    private val paste by lazy {
+        PasteWhenFocused.of(this) { if (it.isBlank()) vm.toast("剪贴板里没有文字，先去 App 里复制链接") else vm.submit(it) }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        paste.focusChanged(hasFocus)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppInit.ensure(this)
         if (!vm.shareTaken) {                       // 转屏时界面会重建，不再解析一遍
             vm.shareTaken = true
-            // 软件在后台被系统关掉过、重新打开：还是上次那个 intent。点通知安装新版本的不再来一遍，不然一打开就弹安装界面
-            if (savedInstanceState == null || intent?.action != AppUpdate.ACTION_INSTALL) handleShare(intent)
+            // 软件在后台被系统关掉过、重新打开：还是上次那个 intent。点通知安装新版本的、点按钮粘贴的不再来一遍，
+            // 不然一打开就弹安装界面，或者把现在剪贴板里不相干的东西拿去解析
+            if (savedInstanceState == null || intent?.action !in setOf(AppUpdate.ACTION_INSTALL, PasteEntry.ACTION)) handleShare(intent)
         }
         // 安卓 13+ 需要用户允许，才能在通知栏显示下载进度
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -93,6 +104,10 @@ class MainActivity : ComponentActivity() {
             AppUpdate.tapNotice()           // 马上就到 onResume：打开更新窗口，下好了的接着装
             return
         }
+        if (intent?.action == PasteEntry.ACTION) {
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) paste.request()
+            return
+        }
         if (intent?.action == Intent.ACTION_VIEW) {
             val data = intent.data ?: return
             when {
@@ -105,7 +120,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.action == Intent.ACTION_SEND) {
             val stream = androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()      // 有的 App 分享的是带格式的文字，getStringExtra 拿到的是空
             val isImage = intent.type?.startsWith("image/") == true
             when {
                 // 相册里「分享 → 识别二维码」（清单里的 QrShare 别名）：识别图片里的网盘分享二维码
@@ -128,7 +143,9 @@ fun <I> ActivityResultLauncher<I>.launchPicker(input: I, vm: MainViewModel) {
     }
 }
 
-fun openUri(ctx: Context, uri: Uri, mime: String, vm: MainViewModel) {
+/** 打开下载好的文件：视频用内置播放器（设置里能关），别的交给系统 */
+fun openUri(ctx: Context, uri: Uri, mime: String, vm: MainViewModel, title: String = "") {
+    if (PlayerActivity.open(ctx, uri, mime, title)) return
     runCatching {
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }.onFailure { vm.toast("没有能打开这个文件的应用") }
@@ -201,7 +218,7 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
         ModalNavigationDrawer(
             drawerState = drawer,
             gesturesEnabled = page == "home" || drawer.isOpen,
-            scrimColor = Color.Transparent,         // 侧边栏占满整个屏幕，不需要遮罩
+            scrimColor = if (Wide.now()) P.scrim else Color.Transparent,         // 手机上侧边栏占满整个屏幕，不需要遮罩；平板上只占一边
             drawerContent = {
                 ScaledText(vm.sideFontScale / 100f) { Drawer(vm, page, onNavigate = ::go, onNew = {
                     vm.newSession()          // 像 Claude 的「新建」：回到首页
@@ -210,18 +227,15 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
                 }, onSection = openSection, goHome = goHome) }
             },
         ) {
-            Box(Modifier.fillMaxSize().background(P.bg), contentAlignment = Alignment.TopCenter) {
-                // 平板、折叠屏展开、横屏时内容不拉满整个屏幕（一行字太长不好读），居中放；手机竖屏不受影响
-                Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
-                    when (page) {
-                        "tasks" -> TasksScreen(vm) { page = "home" }
-                        "follows" -> FollowsScreen(vm) { page = "home" }
-                        "history" -> HistoryScreen(vm, { page = "home" }, goHome)
-                        "search" -> SearchScreen(vm, { page = "home" }, openSection, goHome)
-                        "settings" -> SettingsScreen(vm, chooseAvatar) { page = "home" }
-                        "help" -> HelpScreen(vm) { page = "home" }
-                        else -> HomeScreen(vm, focus, openDrawer = { scope.launch { drawer.open() } }, goTasks = { go("tasks") })
-                    }
+            Box(Modifier.fillMaxSize().background(P.bg).centerPage()) {
+                when (page) {
+                    "tasks" -> TasksScreen(vm) { page = "home" }
+                    "follows" -> FollowsScreen(vm) { page = "home" }
+                    "history" -> HistoryScreen(vm, { page = "home" }, goHome)
+                    "search" -> SearchScreen(vm, { page = "home" }, openSection, goHome)
+                    "settings" -> SettingsScreen(vm, chooseAvatar) { page = "home" }
+                    "help" -> HelpScreen(vm) { page = "home" }
+                    else -> HomeScreen(vm, focus, openDrawer = { scope.launch { drawer.open() } }, goTasks = { go("tasks") })
                 }
                 Box(Modifier.navigationBarsPadding().imePadding()) {
                     ToastHost(vm.message, vm.toastSeq, bottom = if (page == "home") 130.dp else 32.dp, onDone = vm::toastShown)

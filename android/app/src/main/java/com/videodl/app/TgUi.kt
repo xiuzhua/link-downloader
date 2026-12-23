@@ -454,7 +454,7 @@ fun TgLoginDialog(l: TgLogin, vm: MainViewModel) {
 fun TgPickerDialog(p: TgPicker, vm: MainViewModel) {
     Dialog(onDismissRequest = { vm.tg.picker = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = P.bg) {
-            Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().centerPage()) {
                 TopBar("我的 Telegram 对话", { vm.tg.picker = null })
                 Text("频道、群组、用过的机器人和收藏夹（Saved Messages）。和朋友的私聊不在这里：想下载里面的文件，先在 Telegram 里转发到收藏夹。",
                     fontSize = 13.sp, lineHeight = 19.sp, color = P.text3, modifier = Modifier.padding(start = 18.dp, end = 18.dp, bottom = 10.dp))
