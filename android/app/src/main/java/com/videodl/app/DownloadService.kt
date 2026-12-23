@@ -198,6 +198,7 @@ object Notifier {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)        // 安卓 8 以前没有渠道，按这个排（和渠道的 IMPORTANCE_LOW 一样）
             .setContentIntent(openApp(ctx))
             .build()
     }
@@ -259,6 +260,7 @@ object Notifier {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)        // 安卓 8 以前没有渠道，按这个排（和渠道的 IMPORTANCE_LOW 一样）
             .setContentIntent(openApp(ctx))
             .addAction(0, "继续用流量下载", meteredContinue(ctx))
             .build()
@@ -279,6 +281,7 @@ object Notifier {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)        // 安卓 8 以前没有渠道，按这个排（和渠道的 IMPORTANCE_LOW 一样）
             .setContentIntent(openApp(ctx))
             .build()
     }
@@ -330,6 +333,7 @@ object Notifier {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)        // 安卓 8 以前没有渠道，按这个排（和渠道的 IMPORTANCE_LOW 一样）
             .setContentIntent(openApp(ctx))
             .build()
     }

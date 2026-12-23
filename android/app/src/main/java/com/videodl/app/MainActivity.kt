@@ -1,6 +1,7 @@
 package com.videodl.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +15,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -114,6 +117,15 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** 打开系统的文件、照片、文件夹选择器。有的手机（精简过的系统、老的魅族）没有这个界面：打不开时说一声，不让软件闪退 */
+fun <I> ActivityResultLauncher<I>.launchPicker(input: I, vm: MainViewModel) {
+    try {
+        launch(input)
+    } catch (_: ActivityNotFoundException) {
+        vm.toast("这台手机打不开系统的文件选择器")
+    }
+}
+
 fun openUri(ctx: Context, uri: Uri, mime: String, vm: MainViewModel) {
     runCatching {
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
@@ -157,7 +169,7 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
     val dark = isDarkMode(vm.themeMode)
     LaunchedEffect(dark) {
         val style = if (dark) SystemBarStyle.dark(AColor.TRANSPARENT)
-                    else SystemBarStyle.light(AColor.TRANSPARENT, AColor.TRANSPARENT)
+                    else SystemBarStyle.light(AColor.TRANSPARENT, OldApi.NAV_SCRIM)     // 安卓 7 导航栏按键是白的，见 NAV_SCRIM
         activity.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
     VdTheme(vm.themeMode, vm.darkOled, vm.fontScale / 100f) { CompositionLocalProvider(LocalShowTips provides vm.showTips) {
@@ -180,7 +192,7 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
         val pickAvatar = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) vm.openAvatarImage(uri)
         }
-        val chooseAvatar = { pickAvatar.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        val chooseAvatar = { pickAvatar.launchPicker(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), vm) }
         BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
         BackHandler(enabled = page != "home" && !drawer.isOpen) { page = "home" }
 
@@ -196,14 +208,17 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
                 }, onSection = openSection, goHome = goHome) }
             },
         ) {
-            Box(Modifier.fillMaxSize().background(P.bg)) {
-                when (page) {
-                    "tasks" -> TasksScreen(vm) { page = "home" }
-                    "history" -> HistoryScreen(vm, { page = "home" }, goHome)
-                    "search" -> SearchScreen(vm, { page = "home" }, openSection, goHome)
-                    "settings" -> SettingsScreen(vm, chooseAvatar) { page = "home" }
-                    "help" -> HelpScreen(vm) { page = "home" }
-                    else -> HomeScreen(vm, focus, openDrawer = { scope.launch { drawer.open() } }, goTasks = { go("tasks") })
+            Box(Modifier.fillMaxSize().background(P.bg), contentAlignment = Alignment.TopCenter) {
+                // 平板、折叠屏展开、横屏时内容不拉满整个屏幕（一行字太长不好读），居中放；手机竖屏不受影响
+                Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
+                    when (page) {
+                        "tasks" -> TasksScreen(vm) { page = "home" }
+                        "history" -> HistoryScreen(vm, { page = "home" }, goHome)
+                        "search" -> SearchScreen(vm, { page = "home" }, openSection, goHome)
+                        "settings" -> SettingsScreen(vm, chooseAvatar) { page = "home" }
+                        "help" -> HelpScreen(vm) { page = "home" }
+                        else -> HomeScreen(vm, focus, openDrawer = { scope.launch { drawer.open() } }, goTasks = { go("tasks") })
+                    }
                 }
                 Box(Modifier.navigationBarsPadding().imePadding()) {
                     ToastHost(vm.message, vm.toastSeq, bottom = if (page == "home") 130.dp else 32.dp, onDone = vm::toastShown)

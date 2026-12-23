@@ -454,7 +454,7 @@ class CommentViewerActivity : ComponentActivity() {
             val dark = isDarkMode(mode)
             LaunchedEffect(dark) {
                 val style = if (dark) SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                            else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                            else SystemBarStyle.light(android.graphics.Color.TRANSPARENT, OldApi.NAV_SCRIM)
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             VdTheme(mode, prefs.getBoolean("dark_oled", false)) {

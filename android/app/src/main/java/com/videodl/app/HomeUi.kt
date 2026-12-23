@@ -333,7 +333,7 @@ private fun Composer(vm: MainViewModel, focus: FocusRequester) {
                             MenuItem(LineIcons.BrandBilibili, "我的 B站 收藏夹") { plusMenu = false; vm.openBiliFavorites() }
                         MenuItem(LineIcons.Magnet, "打开种子文件（.torrent）") {
                             plusMenu = false
-                            pickTorrent.launch(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"))
+                            pickTorrent.launchPicker(arrayOf("application/x-bittorrent", "application/octet-stream", "*/*"), vm)
                         }
                     }
                 }

@@ -124,7 +124,7 @@ private fun SaveLocationRows(vm: MainViewModel) {
         },
         subtitleColor = if (loc == "tree" && !treeOk) P.warn else null,
         divider = loc == "tree" && treeOk,
-        onClick = { pickTree.launch(null) }) { mark(loc == "tree" && treeOk) }
+        onClick = { pickTree.launchPicker(null, vm) }) { mark(loc == "tree" && treeOk) }
     if (loc == "tree" && treeOk) {
         SettingsRow(LineIcons.EyeOff, "不让相册显示", "在这个文件夹里放一个 .nomedia：相册、音乐 App 不显示里面的视频和图片，" +
                 "文件管理里照样能看到。「.」开头的文件夹本来就不显示", divider = false) {
@@ -155,8 +155,8 @@ private fun FontRows(vm: MainViewModel) {
                 (if (LocalShowTips.current) "\n点一下导入手机里的 .ttf / .otf 字体；$desc" else ""),
             divider = kind == "latin", onClick = {
                 picking = kind
-                pick.launch(arrayOf("font/ttf", "font/otf", "font/*", "application/x-font-ttf", "application/vnd.ms-opentype",
-                    "application/octet-stream"))
+                pick.launchPicker(arrayOf("font/ttf", "font/otf", "font/*", "application/x-font-ttf", "application/vnd.ms-opentype",
+                    "application/octet-stream"), vm)
             }) {
             if (name.isNotEmpty()) TextButton(onClick = { vm.resetFont(kind) }) { Text("恢复默认", color = P.text2) }
             else LIcon(LineIcons.ChevronRight, P.text3, 18.dp)
@@ -528,7 +528,7 @@ internal fun CookieManagerDialog(vm: MainViewModel) {
         dismissButton = {
             Row {
                 TextButton(onClick = { vm.showCookieManager = false; vm.showCookieHelp = true }) { Text("导入说明", color = P.text2) }
-                TextButton(onClick = { pick.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*")) }) {
+                TextButton(onClick = { pick.launchPicker(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"), vm) }) {
                     Text("导入 cookies.txt", color = P.text2, autoSize = ButtonText, maxLines = 1)      // 字体大时缩小一点，不折成两行
                 }
             }
@@ -564,7 +564,7 @@ internal fun CookieHelpDialog(vm: MainViewModel) {
             }
         },
         confirmButton = {
-            TextButton(onClick = { pick.launch(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*")) }) {
+            TextButton(onClick = { pick.launchPicker(arrayOf("text/plain", "text/*", "application/octet-stream", "*/*"), vm) }) {
                 Text("导入", color = P.accent)
             }
         },

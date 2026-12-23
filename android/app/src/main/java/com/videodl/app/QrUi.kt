@@ -331,7 +331,7 @@ fun QrScanner(vm: MainViewModel) {
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth().padding(bottom = 28.dp), horizontalArrangement = Arrangement.Center) {
                         OutlineButton("从相册选图片", icon = LineIcons.Image, color = Color.White) {
-                            pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            pickImage.launchPicker(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly), vm)
                         }
                         if (denied) {
                             Spacer(Modifier.width(10.dp))

@@ -19,6 +19,9 @@ import kotlin.math.max
  */
 object OldApi {
 
+    /** 浅色主题给 SystemBarStyle.light 的 darkScrim：安卓 8 以前导航栏的按键只能是白色，垫一层半透明深色才看得见（新系统不用它） */
+    const val NAV_SCRIM = 0x801B1B1B.toInt()
+
     /** 进程还在跑？Process.isAlive 安卓 8 才有：以前问 exitValue()，没退出时它抛异常 */
     fun isAlive(p: Process): Boolean {
         if (Build.VERSION.SDK_INT >= 26) return p.isAlive

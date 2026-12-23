@@ -94,20 +94,24 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity-alias>
+        <!-- 网页登录页：转屏、折叠屏展开合上、分屏改大小时不重建（否则网页重新加载，填了一半的验证码、弹出的小窗口都没了），界面是 Compose，自己会重新排 -->
         <activity
             android:name=".BiliLoginActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize" />
         <!-- 在 App 里登录网站（TikTok、X 等），登录后把 Cookie 加密保存 -->
         <activity
             android:name=".SiteLoginActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation"
             android:windowSoftInputMode="adjustResize" />
 
         <!-- 在 App 里看导出的评论存档网页 -->
         <activity
             android:name=".CommentViewerActivity"
-            android:exported="false" />
+            android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation" />
 
         <!-- 应用内更新：把下好的安装包给手机的安装程序读（只有点了「安装」才临时给，只能读那一个文件夹） -->
         <provider

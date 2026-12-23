@@ -485,7 +485,7 @@ fun CloudRows(vm: MainViewModel) {
     SettingsRow(LineIcons.CloudUp, if (c.hasKey) "密钥文件：已导入" else "密钥文件：未导入",
         if (c.hasKey) "想换一个 Google Cloud 项目的密钥，可以重新导入（需要重新连接）"
         else "先看下面的「使用教程」，在 Google Cloud 创建「桌面应用」密钥，下载 JSON 后在这里导入",
-        onClick = { pick.launch(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*")) }) {
+        onClick = { pick.launchPicker(arrayOf("application/json", "application/octet-stream", "text/plain", "*/*"), vm) }) {
         Text(if (c.hasKey) "重新导入" else "导入", fontSize = 13.sp, color = P.accent)
     }
     SettingsRow(null, if (c.loggedIn) "已连接：${c.email.ifEmpty { "谷歌账号" }}" else "谷歌账号：未连接",
