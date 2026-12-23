@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.FileUriExposedException
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -408,6 +409,9 @@ class PlayerActivity : ComponentActivity() {
                 Toast.makeText(this@PlayerActivity, "没有能打开这个文件的应用", Toast.LENGTH_SHORT).show()
             } catch (_: SecurityException) {
                 Toast.makeText(this@PlayerActivity, "没有权限把这个文件交给别的应用", Toast.LENGTH_SHORT).show()
+            } catch (_: FileUriExposedException) {
+                // 安卓 7～9 媒体库没登记上时是 file:// 地址（见 Storage.register），不能交给别的应用，不然直接崩
+                Toast.makeText(this@PlayerActivity, "这个文件只能在本软件里播放", Toast.LENGTH_SHORT).show()
             }
         }
 
