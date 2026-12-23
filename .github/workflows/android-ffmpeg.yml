@@ -1,0 +1,45 @@
+name: 重编手机版 FFmpeg
+
+# 手动运行：按 tools/android_ffmpeg/build.sh 重编随包的 libffmpeg.so（安卓 7.0 起能运行），
+# 编好的文件和 build-info.txt 在本次运行页面最下面的「Artifacts」里下载。
+# 源码包从 FFmpeg 官网下载，版本和 sha256 都取自 tools/android_ffmpeg/build-info.txt，对不上就停。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: 编译 libffmpeg.so（arm64，API 24）
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: 安装 NDK（和 build.gradle.kts 里的 ndkVersion 一样）
+        run: |
+          ndk=$(awk -F'"' '/^    ndkVersion = "/ { print $2 }' android/app/build.gradle.kts)
+          test -n "$ndk"
+          test -d "$ANDROID_HOME/ndk/$ndk" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$ndk"
+          echo "NDK_DIR=$ANDROID_HOME/ndk/$ndk" >> "$GITHUB_ENV"
+      - name: 下载并核对 FFmpeg 源码
+        run: |
+          ver=$(sed -n '1s/^FFmpeg //p' tools/android_ffmpeg/build-info.txt | tr -d '\r ')
+          sum=$(sed -n 's/^源码包 sha256: *//p' tools/android_ffmpeg/build-info.txt | tr -d '\r ')
+          test -n "$ver" && test -n "$sum"
+          curl -fL --retry 3 -o "ffmpeg-$ver.tar.xz" "https://ffmpeg.org/releases/ffmpeg-$ver.tar.xz"
+          echo "$sum  ffmpeg-$ver.tar.xz" | sha256sum -c -
+          echo "FFMPEG_TAR=ffmpeg-$ver.tar.xz" >> "$GITHUB_ENV"
+      - name: 编译
+        run: bash tools/android_ffmpeg/build.sh "$FFMPEG_TAR" "$NDK_DIR" out
+      - name: 确认安卓 7 能运行（只依赖 API 24 就有的系统函数）
+        run: |
+          tc="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$tc/llvm-readelf" -d out/libffmpeg.so | grep NEEDED
+          ! "$tc/llvm-readelf" --dyn-syms out/libffmpeg.so | grep -E ' (iconv|iconv_open|iconv_close)$'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libffmpeg-api24
+          path: |
+            out/libffmpeg.so
+            out/build-info.txt
