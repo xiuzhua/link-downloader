@@ -39,11 +39,22 @@ private fun taskStatus(task: DownloadTask): Pair<String, Color> =
     TaskStatus.DONE -> "已完成" to P.ok
     TaskStatus.CANCELLED -> "已取消" to P.text3
     TaskStatus.PAUSED -> when {
+        task.startRule != null -> task.startRule?.let { waitText(it) }.orEmpty()
         task.waitingForNetwork -> "等待确认网络 · 可点继续重试"
         task.heldByNet -> "已暂停 · 等连上 Wi-Fi"
         else -> "已暂停"
     } to P.warn
     else -> "下载失败" to P.err
+}
+
+/** 定时下载等着的：「等到 02:00 开始」「等 Wi-Fi 和充电」。时间到了（被系统拦着没能开始）写「等待开始」 */
+@Composable
+private fun waitText(rule: StartRule): String {
+    // 每分钟刷新一次：「明天 02:00」过了零点要变成「02:00」
+    val now by produceState(System.currentTimeMillis()) {
+        while (true) { kotlinx.coroutines.delay(60_000); value = System.currentTimeMillis() }
+    }
+    return ClockRules.waitLabel(rule, now)
 }
 
 /** 失败原因、下完以后的说明（如「服务器上缺了 2 小段视频」）：单独占一整行、完整显示，截断了用户就不知道该怎么办 */
@@ -104,6 +115,7 @@ internal fun TaskLine(task: DownloadTask, vm: MainViewModel) {
             Spacer(Modifier.width(6.dp))
             if (task.pausable) RoundIcon(LineIcons.Pause, { vm.pauseTask(task) }, size = 32.dp, iconSize = 17.dp)
             when {
+                task.startRule != null -> RoundIcon(LineIcons.Play, { vm.startNow(task) }, size = 32.dp, iconSize = 17.dp)
                 task.status == TaskStatus.PAUSED -> ResumeVideo(task, vm, compact = true)
                 task.canSkipExtras -> TextButton(onClick = { vm.cancel(task) }) { Text("跳过附件", color = P.text3) }
                 task.cancellable -> RoundIcon(LineIcons.X, { vm.cancel(task) }, size = 32.dp, iconSize = 17.dp)
@@ -225,6 +237,11 @@ private fun TaskCard(task: DownloadTask, vm: MainViewModel) {
                     })
             }
             when {
+                // 定时下载等着的：可以提前开始，也可以取消
+                task.startRule != null && task.status == TaskStatus.PAUSED -> {
+                    TextButton(onClick = { vm.cancel(task) }) { Text("取消", color = P.text3) }
+                    if (!task.unsupported) OutlineButton("现在开始", icon = LineIcons.Play) { vm.startNow(task) }
+                }
                 task.status == TaskStatus.PAUSED -> {
                     if (task.unsupported) TextButton(onClick = { vm.removeTask(task) }) { Text("移除", color = P.text3) }
                     else {

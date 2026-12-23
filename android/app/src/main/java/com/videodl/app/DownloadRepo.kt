@@ -38,7 +38,7 @@ class DownloadTask(val id: Long, item: VideoItem, optIndex: Int, val burn: Boole
     internal var needsRestart by mutableStateOf(false)
     internal var restartApproved = false
     internal var unsupported = false
-    internal val canResume get() = status == TaskStatus.PAUSED && !unsupported && !needsRestart
+    internal val canResume get() = status == TaskStatus.PAUSED && !unsupported && !needsRestart && startRule == null
     val platform = item.platform
     val thumbnail = item.thumbnail
     val duration = item.duration
@@ -54,6 +54,10 @@ class DownloadTask(val id: Long, item: VideoItem, optIndex: Int, val burn: Boole
     /** 是流量保护（NetGuard）暂停的：连回 Wi-Fi 自动继续 */
     var heldByNet by mutableStateOf(false)
     internal var waitingForNetwork by mutableStateOf(false)
+    /** 定时下载：等这些条件满足再开始（这时 status 是 PAUSED，下载列表里写着「等到 02:00 开始」）。null = 不用等。
+     *  只在主线程改；存进任务记录（VideoJob.startAt / startIdle），重新打开 App、重启手机后还在 */
+    var startRule by mutableStateOf<StartRule?>(null)
+        internal set
     /** 用户在移动数据下自己点了「继续」：流量保护不再拦它 */
     @Volatile var exemptNet = false
     /** 正在暂停：下载停下来以后记成 paused（而不是 cancelled），临时文件夹留着 */
@@ -213,7 +217,9 @@ object DownloadRepo {
     private val disk = Dispatchers.IO.limitedParallelism(1)
     private lateinit var jobs: VideoJobs
     private val restoreLock = Mutex()
-    private var restored = false
+    /** 本地队列已经加载好了（Scheduler.onForeground 据此决定能不能开始到点的定时任务） */
+    var restored = false
+        private set
 
     fun attach(ctx: Application) {
         app = ctx
@@ -255,6 +261,8 @@ object DownloadRepo {
         withContext(Dispatchers.Main) {
             tasks.addAll(rows)
             restored = true
+            // 定时下载的闹钟、后台任务：被一键清理过、重启过手机的话已经没了，按恢复出来的任务重新安排
+            if (rows.any { it.startRule != null }) Scheduler.sync(app)
         }
         // 每个进程只清一次，和读写任务记录排在同一个队列里。还在列表里的任务引用的目录不动。
         scope.launch(disk) { runCatching { jobs.sweep() } }
@@ -267,11 +275,19 @@ object DownloadRepo {
     fun willBurn(item: VideoItem, index: Int) =
         wantDanmaku && item.danmaku && item.options.getOrNull(index)?.kind == "video"
 
-    fun enqueue(item: VideoItem, index: Int, section: Pair<Double, Double>? = null): Boolean {
+    /**
+     * [rule]：定时下载，先不开始，等条件满足（Scheduler 到点叫醒、用户点「现在开始」）再开始。
+     * 追更在后台找到的新视频用 StartRule.NOW 排进来，等前台服务起来再开始（见 Scheduler.kick）
+     */
+    fun enqueue(item: VideoItem, index: Int, section: Pair<Double, Double>? = null, rule: StartRule? = null): Boolean {
         val task = DownloadTask(ids.getAndIncrement(), item, index, willBurn(item, index), wantCover, section)
         if (item.options.getOrNull(index)?.kind == "gallery") task.pick = item.pick?.sorted()
         if (tasks.any { it.duplicates(task) } || !PyBridge.retain(task.parseKey)) return false
         task.cloudAccount = cloudAccount
+        if (rule != null && rule.waits) {
+            task.startRule = rule
+            task.status = TaskStatus.PAUSED
+        }
         val initial = task.newJob()
         scope.launch(disk) {
             val token = runCatching { PyBridge.videoResumeToken(task.parseKey, task.option.choice) }.getOrDefault("")
@@ -279,8 +295,30 @@ object DownloadRepo {
             runCatching { jobs.write(task.job!!) }
         }
         tasks.add(0, task)
-        start(task)
+        if (task.startRule != null) Scheduler.sync(app) else start(task)
         return true
+    }
+
+    /** 解析过了这么久，当时拿到的下载地址多半已经过期（B站 两小时左右、YouTube 六小时左右） */
+    private const val STALE_PARSE_MS = 20 * 60_000L
+
+    /**
+     * 定时下载到点了（或者用户点了「现在开始」）：去掉等待的条件，开始下载。
+     * 等了很久的放掉当时的解析结果，按记下的原链接重新核对一遍再下（和重新打开 App 后继续下载一样，见 [prepare]）。
+     * [sync]：之后重新定闹钟（Scheduler.startDue 一次开始好几个时，最后统一定一次）
+     */
+    fun startWaiting(task: DownloadTask, byUser: Boolean = false, sync: Boolean = true) {
+        if (task !in tasks || task.startRule == null || task.status != TaskStatus.PAUSED) return
+        task.startRule = null
+        val job = task.job
+        if (task.parseKey.isNotEmpty() && !job?.token.isNullOrEmpty() &&
+            System.currentTimeMillis() - (job?.created ?: 0L) > STALE_PARSE_MS) {
+            PyBridge.release(task.parseKey)
+            task.parseKey = ""
+        }
+        checkpoint(task)
+        resume(task, byUser = byUser)
+        if (sync) Scheduler.sync(app)
     }
 
     fun retry(task: DownloadTask) {
@@ -308,8 +346,11 @@ object DownloadRepo {
             task.cancelling = true
         task.callback?.cancelled = true
         if (task.status == TaskStatus.QUEUED || task.status == TaskStatus.PAUSED) {
+            val waited = task.startRule != null
+            task.startRule = null
             task.status = TaskStatus.CANCELLED
             checkpoint(task, clear = true)
+            if (waited) Scheduler.sync(app)
         }
     }
 
@@ -317,6 +358,7 @@ object DownloadRepo {
         if (task.active || !tasks.remove(task)) return
         checkpoint(task, clear = true, remove = true)
         if (task.status != TaskStatus.DONE) PyBridge.release(task.parseKey)
+        if (task.startRule != null) Scheduler.sync(app)
     }
 
     fun historyRemoved(id: Long? = null) {
@@ -342,6 +384,8 @@ object DownloadRepo {
      * 自己暂停的任务换到移动数据后再点继续，和新加的下载一样先按「用移动数据时」的设置询问或等 Wi-Fi。
      */
     fun resume(task: DownloadTask, byUser: Boolean = false, restart: Boolean = false) {
+        // 定时下载等着的：只由 startWaiting 开始（流量保护、「全部继续」不会把它提前开始）
+        if (task.startRule != null) return
         if (task.status != TaskStatus.PAUSED || task.unsupported || task.needsRestart && !restart && !task.restartApproved) return
         if (tasks.any { it !== task && it.duplicates(task) }) return
         if (restart) task.restartApproved = true
@@ -361,9 +405,11 @@ object DownloadRepo {
         val historyId = task.historyId
         val mime = task.mime
         val review = task.needsRestart
+        val rule = task.startRule
         return scope.launch(disk) {
             val before = task.job ?: return@launch
-            var row = before.copy(done = bytes, total = total, state = if (review) VideoJob.REVIEW else status)
+            var row = before.copy(done = bytes, total = total, state = if (review) VideoJob.REVIEW else status,
+                startAt = rule?.at ?: 0L, startIdle = rule?.idle == true)
             if (clear) {
                 val cleared = runCatching { jobs.clearWork(before) }.getOrDefault(false)
                 if (!cleared) scope.launch(Dispatchers.Main) {

@@ -59,6 +59,7 @@ internal class SettingsModel(private val vm: MainViewModel) {
     fun chooseMeteredMode(m: String) {
         NetGuard.changeMode(m)
         vm.prefs.edit().putString("metered_mode", m).apply()
+        vm.follow.reschedule()          // 选了「只用 Wi-Fi」：追更连读列表也等 Wi-Fi
     }
 
     // ------------------------------------------------------------ 外观 / 问候语

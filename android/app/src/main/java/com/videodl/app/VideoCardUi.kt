@@ -154,6 +154,7 @@ internal fun VideoCard(item: VideoItem, vm: MainViewModel) {
                     RoundIcon(LineIcons.Image, { vm.coverItem = item }, size = 38.dp, iconSize = 19.dp)
                 if (item.options.getOrNull(item.selected)?.kind.let { it == "video" || it == "audio" })
                     RoundIcon(LineIcons.Scissors, { vm.clipItem = item }, size = 38.dp, iconSize = 19.dp)
+                RoundIcon(LineIcons.Clock, { vm.scheduleFor = ScheduleAsk(listOf(item)) }, size = 38.dp, iconSize = 19.dp)   // 定时下载
                 RoundIcon(LineIcons.X, { vm.remove(item) }, size = 38.dp, iconSize = 19.dp)
                 Spacer(Modifier.weight(1f))
                 PrimaryButton("下载", icon = LineIcons.Download) { vm.download(item) }
@@ -162,6 +163,9 @@ internal fun VideoCard(item: VideoItem, vm: MainViewModel) {
             Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 RoundIcon(LineIcons.X, { vm.remove(item) }, size = 38.dp, iconSize = 19.dp)
                 Spacer(Modifier.weight(1f))
+                // 追更：以后这个列表有新视频就自动下载
+                OutlineButton("追更", icon = LineIcons.Bookmark) { vm.follow.askForCard(item) }
+                Spacer(Modifier.width(8.dp))
                 PrimaryButton("选择视频", icon = LineIcons.List) { vm.openList(item) }
             }
         } else {

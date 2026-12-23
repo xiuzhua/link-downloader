@@ -51,8 +51,23 @@ class DownloadService : Service() {
             tryForeground { ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java)) }
         }
 
+        /** 定时下载、追更叫醒（见 Scheduler）：服务起来后恢复下载列表、开始到点的任务 */
+        const val ACTION_WAKE = "com.videodl.app.WAKE"
+        /** 叫醒的请求发出去了、服务还没转到前台：这时转前台失败的话发通知让用户点（只在主线程改） */
+        private var wakePending = false
+
+        /** 返回 false：现在不让从后台启动前台服务（安卓 12 起），由 Scheduler.kick 换别的办法 */
+        fun wake(ctx: Context): Boolean {
+            wakePending = true
+            val ok = tryForeground {
+                ContextCompat.startForegroundService(ctx, Intent(ctx, DownloadService::class.java).setAction(ACTION_WAKE))
+            }
+            if (!ok) wakePending = false
+            return ok
+        }
+
         private fun working(video: Boolean) =
-            video || PanEngine.activeCount > 0 || PanEngine.retrying || CloudKeepAlive.active || AppUpdate.active
+            video || PanEngine.activeCount > 0 || PanEngine.retrying || CloudKeepAlive.active || AppUpdate.active || Scheduler.waking > 0
 
         fun keepRunning(ctx: Context) {
             if (!running && (working(DownloadRepo.tasks.any { it.active }) || NetGuard.holding)) start(ctx)
@@ -75,6 +90,9 @@ class DownloadService : Service() {
         val notification = Notifier.progress(this, DownloadRepo.activeTasks)
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         if (!tryForeground { ServiceCompat.startForeground(this, ONGOING_ID, notification, type) }) {
+            // 定时下载、追更叫醒的：转不到前台就开始不了，发通知让用户点一下
+            if (wakePending) Notifier.tapToStart(this, "定时下载、追更的视频等着开始")
+            wakePending = false
             stopSelf()
             return
         }
@@ -123,6 +141,10 @@ class DownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         keepAwake(true)             // 有新任务、接着下：马上拿着，不等下一轮检查
         if (intent?.action == ACTION_METERED_CONTINUE) NetGuard.continueOnMetered()
+        if (intent?.action == ACTION_WAKE) {
+            wakePending = false
+            if (running) Scheduler.onWake(this)
+        }
         return START_NOT_STICKY
     }
 
@@ -137,6 +159,7 @@ class DownloadService : Service() {
 object Notifier {
     private const val CH_PROGRESS = "progress"
     private const val CH_RESULT = "result"
+    private const val CH_SCHEDULE = "schedule"
 
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < 26) return          // 安卓 8 以前没有通知渠道（NotificationCompat 会忽略渠道名）
@@ -145,6 +168,8 @@ object Notifier {
             .apply { description = "正在下载时的进度"; setShowBadge(false) })
         nm.createNotificationChannel(NotificationChannel(CH_RESULT, "下载完成", NotificationManager.IMPORTANCE_DEFAULT)
             .apply { description = "下载完成或失败时提醒" })
+        nm.createNotificationChannel(NotificationChannel(CH_SCHEDULE, "追更和定时下载", NotificationManager.IMPORTANCE_DEFAULT)
+            .apply { description = "追更找到新视频、定时下载到点了要点一下才能开始、追更要重新登录时提醒" })
     }
 
     private fun openApp(ctx: Context): PendingIntent = PendingIntent.getActivity(
@@ -308,6 +333,52 @@ object Notifier {
         .setAutoCancel(true))
 
     fun cancelUpdateReady(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(UPDATE_ID)
+
+    private const val TAP_ID = 9003
+
+    /**
+     * 定时下载到点了、追更找到新视频，但手机不让从后台开始下载（安卓 12 起，没允许精确定时、也没开「后台下载不限速」时）：
+     * 点一下打开 App 就开始（MainActivity.onResume → Scheduler.onForeground）
+     */
+    fun tapToStart(ctx: Context, why: String) {
+        ensureChannels(ctx)
+        notify(ctx, TAP_ID, NotificationCompat.Builder(ctx, CH_SCHEDULE)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle(why)
+            .setContentText("点一下开始下载（在设置 → 后台与网站登录 里允许后台运行、精确定时后会自动开始）")
+            .setStyle(NotificationCompat.BigTextStyle()
+                .bigText("点一下开始下载。\n想让它以后自动开始：设置 → 后台与网站登录，打开「后台下载不限速」和「精确定时」。"))
+            .setContentIntent(openApp(ctx))
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true))
+    }
+
+    fun cancelTapToStart(ctx: Context) = NotificationManagerCompat.from(ctx).cancel(TAP_ID)
+
+    private fun followId(title: String) = 9100 + (title.hashCode() and 0x3ff)
+
+    /** 追更找到新视频、已经加入下载列表 */
+    fun followFound(ctx: Context, title: String, count: Int, waiting: Boolean) {
+        ensureChannels(ctx)
+        notify(ctx, followId(title), NotificationCompat.Builder(ctx, CH_SCHEDULE)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("追更：$title 有 $count 个新视频")
+            .setContentText(if (waiting) "已加入下载列表，连上 Wi-Fi 并充电时开始下载" else "已加入下载列表")
+            .setContentIntent(openApp(ctx))
+            .setAutoCancel(true))
+    }
+
+    /** 追更停下来了（要登录、链接失效）：要用户处理 */
+    fun followStopped(ctx: Context, title: String, reason: String) {
+        ensureChannels(ctx)
+        notify(ctx, followId(title), NotificationCompat.Builder(ctx, CH_SCHEDULE)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle("追更已暂停：$title")
+            .setContentText(reason)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(reason))
+            .setContentIntent(openApp(ctx))
+            .setAutoCancel(true))
+    }
 
     /** 只在上传到谷歌云盘（或者等着在浏览器里授权登录）时的通知 */
     private fun cloudProgress(ctx: Context): Notification {

@@ -70,6 +70,8 @@ internal fun Drawer(vm: MainViewModel, page: String, onNavigate: (String) -> Uni
                     DrawerItem(LineIcons.Clock, "历史记录", page == "history" && vm.historySection < 0 && vm.historyMode == "parses") {
                         vm.showSection(-1); onNavigate("history")
                     }
+                    DrawerItem(LineIcons.Bookmark, "追更", page == "follows",
+                        trailing = vm.follow.follows.size.takeIf { it > 0 }?.toString().orEmpty()) { onNavigate("follows") }
                     DrawerItem(LineIcons.Settings, "设置", page == "settings") { onNavigate("settings") }
                     DrawerItem(LineIcons.Help, "新手帮助", page == "help") { onNavigate("help") }
                     Box(Modifier.padding(vertical = 12.dp).fillMaxWidth().height(1.dp).background(P.border))
@@ -272,6 +274,9 @@ private fun ResultList(vm: MainViewModel) {
                 }
                 if (failed > 1) RoundIcon(LineIcons.Refresh, { vm.retryFailed() }, size = 38.dp, iconSize = 19.dp)
                 RoundIcon(LineIcons.Trash, { vm.clearItems() }, size = 38.dp, iconSize = 19.dp)
+                // 定时下载全部视频（到点再下、等 Wi-Fi 和充电）
+                if (ok > 1) RoundIcon(LineIcons.Clock, { vm.scheduleFor = ScheduleAsk(vm.items.filter { v -> v.state == "ok" }) },
+                    size = 38.dp, iconSize = 19.dp)
                 Spacer(Modifier.width(4.dp))
                 PrimaryButton("全部下载", icon = LineIcons.Download, enabled = ok > 0 || shares.any { it.state == "list" } ||
                     channels.any { it.state == "list" }) { vm.downloadAll() }

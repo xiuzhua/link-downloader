@@ -384,6 +384,27 @@ class VideoJobsTest {
         assertFalse(t.duplicates(row.copy(source = VideoJob.source("v", "g")).pausedTask(103)))
     }
 
+    /** 定时下载等着的任务：重新打开 App、重启手机后照样等，不被「全部继续」、流量保护提前开始 */
+    @Test fun scheduledTaskKeepsWaitingAfterRestart() = isolated { _, jobs ->
+        val row = VideoJob(token = token, source = VideoJob.source("v", "f"), title = "demo", tag = "HD", total = 100,
+            startAt = 1_800_000_000_000L, startIdle = true)
+        jobs.write(row)
+        val saved = jobs.load().single()
+        assertEquals(1_800_000_000_000L, saved.startAt)
+        assertTrue(saved.startIdle)
+        val t = saved.pausedTask(200)
+        assertEquals(StartRule(1_800_000_000_000L, true), t.startRule)
+        assertEquals(TaskStatus.PAUSED, t.status)
+        assertFalse("等着的不算能「继续」的", t.canResume)
+        assertFalse(t.retryWhenKnown(blocked = false))
+        assertTrue("等着的也算在下载列表里：同一个视频不重复加", t.duplicates(row.pausedTask(201)))
+        // 普通的暂停任务没有等待条件；老版本写的记录没有这两项
+        assertNull(VideoJob(token = token).pausedTask(202).startRule)
+        assertEquals(0L, VideoJob.parse(row.json().apply { remove("at"); remove("idle") }).startAt)
+        // 完成的只记下载历史
+        assertFalse(row.copy(history = 3, mime = "video/mp4").json().has("at"))
+    }
+
     @Test fun batchCannotResumeUnknownSourceOrInterruptedSave() {
         val unknown = VideoJob().pausedTask(1)
         assertTrue(unknown.unsupported)

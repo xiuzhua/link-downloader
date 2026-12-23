@@ -210,6 +210,7 @@ internal fun BackgroundRows(vm: MainViewModel) {
         subtitleColor = if (vm.bgUnrestricted) P.ok else P.warn, onClick = if (vm.bgUnrestricted) null else ({ requestUnrestricted(ctx, vm) })) {
         if (!vm.bgUnrestricted) Text("去开启", color = P.accent, fontSize = 14.sp)
     }
+    ScheduleRows(vm)           // 追更、定时下载（FollowUi.kt）
     SettingsRow(LineIcons.Signal, "用移动数据时", when (NetGuard.mode) {
             "continue" -> "照常下载：换到移动数据也不暂停（注意流量）"
             "wifi" -> "只用 Wi-Fi 下载：换到移动数据就暂停，连上 Wi-Fi 后自动继续"
@@ -249,7 +250,7 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
         Triple("download", "下载", LineIcons.Download) to "清晰度偏好、HDR、字幕、封面、弹幕版",
         Triple("pan", "网盘与 Telegram", LineIcons.Folder) to "百度、夸克、123 云盘、PikPak 和 Telegram 账号，网盘下载速度",
         Triple("cloud", "谷歌云盘", LineIcons.CloudUp) to "把下载的文件备份到谷歌云盘",
-        Triple("background", "后台与网站登录", LineIcons.Globe) to "锁屏后继续下载、用移动数据时、导入网站登录信息",
+        Triple("background", "后台与网站登录", LineIcons.Globe) to "锁屏后继续下载、追更和定时下载、用移动数据时、导入网站登录信息",
         Triple("core", "解析内核", LineIcons.Refresh) to "网站改版解析不了时，在这里更新",
         Triple("help", "新手帮助", LineIcons.Help) to "每个功能怎么用、常见问题、QQ 交流群",
         Triple("about", "关于", LineIcons.Info) to "版本、检查更新、QQ 群、GitHub",
@@ -574,7 +575,7 @@ internal fun CookieHelpDialog(vm: MainViewModel) {
 
 /** 系统弹窗：允许本 App 在后台不受电池优化限制 */
 @android.annotation.SuppressLint("BatteryLife")
-private fun requestUnrestricted(ctx: Context, vm: MainViewModel) {
+internal fun requestUnrestricted(ctx: Context, vm: MainViewModel) {
     runCatching {
         ctx.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
             Uri.parse("package:${ctx.packageName}")))

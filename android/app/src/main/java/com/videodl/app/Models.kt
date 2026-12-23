@@ -140,6 +140,10 @@ class EpisodeSheet(val kind: String, val title: String, val current: Int, episod
     internal var postRows = episodes
     internal var postMessage by mutableStateOf("")
     internal var reader by mutableStateOf<kotlinx.coroutines.Job?>(null)
+    /** 打开选集时的链接（追更时重新解析它，见 FollowRules.target）；[fromVideo]：是从视频卡片上的「合集 · 选集」打开的 */
+    var origin = ""
+    var fromVideo = false
+    var platform = ""
     internal fun stopReading() {
         reader?.cancel()
         reader = null

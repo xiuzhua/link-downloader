@@ -70,6 +70,8 @@ class MainActivity : ComponentActivity() {
         vm.refreshGreeting()
         vm.refreshBiliIfOffline()
         vm.pan.keepRunning()
+        vm.follow.refresh()       // 从系统设置回来后更新「精确定时」状态
+        Scheduler.onForeground(this)   // 定时下载到点了、点了「点一下开始」的通知：现在开始（下载列表还没恢复好时由 MainViewModel 接着做）
         if (AppUpdate.onResume(this)) vm.showAppUpdate = true       // 点了通知，或者刚去手机设置里开了「允许安装应用」：接着装新版本
     }
 
@@ -213,6 +215,7 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
                 Box(Modifier.widthIn(max = 840.dp).fillMaxSize()) {
                     when (page) {
                         "tasks" -> TasksScreen(vm) { page = "home" }
+                        "follows" -> FollowsScreen(vm) { page = "home" }
                         "history" -> HistoryScreen(vm, { page = "home" }, goHome)
                         "search" -> SearchScreen(vm, { page = "home" }, openSection, goHome)
                         "settings" -> SettingsScreen(vm, chooseAvatar) { page = "home" }
@@ -232,6 +235,9 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
         vm.duplicate?.let { (item, hit) -> DuplicateDialog(item, hit, vm) }
         vm.coverItem?.let { CoverDialog(it, vm) }
         vm.clipItem?.let { ClipDialog(it, vm) }
+        vm.scheduleFor?.let { ScheduleDialog(it, vm) }
+        vm.follow.ask?.let { FollowDialog(it, vm) }
+        if (vm.follow.hint) BackgroundHintDialog(vm)
         if (vm.askBattery) BatteryDialog(vm)
         if (vm.showAppUpdate) AppUpdateDialog(vm)
         if (vm.showCookieHelp) CookieHelpDialog(vm)

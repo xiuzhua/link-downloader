@@ -64,7 +64,14 @@ internal fun EpisodeDialog(sheet: EpisodeSheet, vm: MainViewModel) {
 
     Dialog(onDismissRequest = { vm.episodeSheet = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Column(Modifier.fillMaxSize().background(P.bg).systemBarsPadding().padding(horizontal = 14.dp)) {
-            TopBar("选集", { vm.episodeSheet = null })
+            TopBar("选集", { vm.episodeSheet = null }) {
+                // 追更：以后这个列表（现在看着的这个来源）有新视频就自动下载
+                if (FollowRules.target(sheet.origin, sheet.fromVideo, sheet.source) != null)
+                    TextButton(onClick = { vm.follow.askFor(sheet) }, enabled = !sheet.switching) {
+                        LIcon(LineIcons.Bookmark, P.brand, 17.dp)
+                        Text(" 追更", color = P.brand)
+                    }
+            }
             val grouped = sheet.episodeCount > 0 && episodes.any { it.group.isNotEmpty() }
             Text("${sheet.kind}：${sheet.title.ifEmpty { "未命名" }}" + when {
                     sheet.sources.size > 1 || sheet.posts != null && sheet.source.startsWith("up:") -> ""

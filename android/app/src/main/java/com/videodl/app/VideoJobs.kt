@@ -17,7 +17,7 @@ internal fun DownloadTask.duplicates(other: DownloadTask): Boolean =
 
 internal fun DownloadTask.newJob() = VideoJob(source = source, title = title, platform = platform, kind = option.kind,
     tag = option.tag, duration = duration, section = section, picked = pick, imageCount = imageCount,
-    burn = burn, cover = saveCover, total = total)
+    burn = burn, cover = saveCover, total = total, startAt = startRule?.at ?: 0L, startIdle = startRule?.idle == true)
 
 internal fun VideoJob.pausedTask(nextId: Long): DownloadTask {
     val item = VideoItem(nextId, "", 0).also {
@@ -37,11 +37,14 @@ internal fun VideoJob.pausedTask(nextId: Long): DownloadTask {
         it.progress = if (total > 0) (done.toFloat() / total).coerceIn(0f, 1f) else 0f
         it.unsupported = token.isEmpty()
         it.needsRestart = state == TaskStatus.SAVING || state == TaskStatus.FINISHING || state == VideoJob.REVIEW
+        // 定时下载还在等的：照样等（重新打开 App、重启手机后由 Scheduler.sync 重新定闹钟）
+        if (startAt > 0 || startIdle) it.startRule = StartRule(startAt, startIdle)
         it.note = when {
             it.unsupported -> "无法核实原链接，请重新解析后下载。"
             state == VideoJob.REVIEW -> "原来的缓存无法安全续用，请确认是否从头下载。"
             it.needsRestart -> "上次正在保存，可能已有文件。请先检查，再决定是否重新下载。"
             state == TaskStatus.FAILED -> "上次下载失败，继续时会联网核对来源和已下载内容，可能额外消耗流量。"
+            it.startRule != null -> "开始前会先联网核对来源和清晰度。"
             else -> "继续时会联网核对来源、清晰度和已下载内容，可能额外消耗流量。"
         }
     }
@@ -71,6 +74,9 @@ internal data class VideoJob(
     val workFiles: Set<String>? = null,
     val history: Long = 0,
     val mime: String = "",
+    /** 定时下载：到这个时间以后才开始（毫秒，0 = 不等时间）、要等连上 Wi-Fi 并充电（见 StartRule） */
+    val startAt: Long = 0,
+    val startIdle: Boolean = false,
 ) {
     fun json(): JSONObject {
         val row = JSONObject().put("v", 1).put("id", id).put("created", created)
@@ -82,6 +88,7 @@ internal data class VideoJob(
             .put("burn", burn).put("cover", cover).put("done", done).put("total", total)
             .put("state", state).put("work", work).put("identity", identity)
             .put("workFiles", workFiles?.let { JSONArray(it.toList()) })
+            .put("at", startAt).put("idle", startIdle)
     }
 
     /** 缓存已由应用清掉，任务不再引用原来的工作目录，进度从零算。之后重试或继续直接用新目录。 */
@@ -119,7 +126,8 @@ internal data class VideoJob(
                 row.optString("title"), row.optString("platform"), row.getString("kind"), row.optString("tag"),
                 row.optDouble("duration", 0.0), section, picks, row.optInt("images"), row.optBoolean("burn"),
                 row.optBoolean("cover"), row.getLong("done").coerceAtLeast(0), row.getLong("total").coerceAtLeast(0),
-                row.getString("state"), row.optString("work"), row.optString("identity"), files)
+                row.getString("state"), row.optString("work"), row.optString("identity"), files,
+                startAt = row.optLong("at").coerceAtLeast(0), startIdle = row.optBoolean("idle"))
         }
     }
 }

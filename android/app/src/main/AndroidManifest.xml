@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 定时下载、追更：重启手机后重新定好闹钟、恢复后台任务（JobScheduler 的 persisted 任务也要这个权限） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 定时下载按时开始：安卓 12 起要用户在系统设置里允许（不允许就用不精确的闹钟，可能晚一些）。
+         不用 USE_EXACT_ALARM：那个只给闹钟、日历类 App。见 Scheduler.kt -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <!-- 防止锁屏后被系统限速：申请「不受电池优化限制」 -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 应用内更新：下好、核对过的新版安装包交给手机的安装程序（第一次用时手机会问用户允不允许） -->
@@ -123,6 +128,25 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/update_paths" />
         </provider>
+
+        <!-- 定时下载到点（闹钟）、开机、App 更新后、允许了精确定时：重新定闹钟或叫醒下载（Scheduler.kt）。
+             开机广播是系统发的，不导出也收得到 -->
+        <receiver
+            android:name=".ScheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- JobScheduler：等连上 Wi-Fi 并充电再开始的定时下载、追更的定期检查 -->
+        <service
+            android:name=".ScheduleJobService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- 安卓 14 起用 specialUse：dataSync 在安卓 15 上一天只让在后台跑 6 小时（见 DownloadService） -->
         <service

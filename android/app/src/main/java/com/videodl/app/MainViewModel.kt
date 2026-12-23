@@ -113,6 +113,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var clipItem by mutableStateOf<VideoItem?>(null)
 
     private val settingsModel = SettingsModel(this)
+    /** 追更（Follows.kt）。放在前面：init 里启动的协程要用 */
+    val follow = FollowModel(this, app)
     var wantSubs by settingsModel::wantSubs
         private set
     var wantCover by settingsModel::wantCover
@@ -336,7 +338,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { PyBridge.setConnections(connections) }
             DownloadRepo.restore()
             cloud.start()
-            withContext(Dispatchers.Main) { ready = true }
+            withContext(Dispatchers.Main) {
+                ready = true
+                Scheduler.onForeground(app)        // 定时下载到点了的（被系统拦着没能开始的）现在开始，重新定好闹钟
+            }
+            runCatching { follow.start() }         // 读出追更，重新安排后台检查
             if (freshInstall && !prefs.getBoolean("tour_done", false)) withContext(Dispatchers.Main) { openTour() }
             else if (!prefs.contains("tour_done")) prefs.edit().putBoolean("tour_done", true).apply()   // 从旧版升级：不弹引导
             refreshBili()
@@ -710,7 +716,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (results.size > 1 && at >= 0) toast("这个链接里有 ${results.size} 个视频")
             }
             // 同时还有只给了地址、要再解析的（很少见）：照旧弹出选集
-            r.optJSONObject("playlist")?.let { episodeSheet = sheetOf(it) }
+            r.optJSONObject("playlist")?.let { episodeSheet = sheetOf(it).also { s -> s.origin = item.url } }
             return
         }
         if (r.has("playlist")) {
@@ -726,7 +732,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             item.listLabel = p.optString("label").ifEmpty { p.optString("kind", "播放列表") }
             item.listInfo = p.optString("summary")
             item.state = "list"
-            episodeSheet = sheetOf(p)
+            episodeSheet = sheetOf(p).also { it.origin = item.url; it.platform = item.platform }
             afterParseRecorded()
             return
         }
@@ -817,7 +823,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 列表卡片的「选择视频」：再打开一次选集 */
     fun openList(item: VideoItem) {
-        item.sheet?.let { episodeSheet = sheetOf(it) }
+        item.sheet?.let { episodeSheet = sheetOf(it).also { s -> s.origin = item.url; s.platform = item.platform } }
     }
 
     fun openCollection(item: VideoItem) {
@@ -830,7 +836,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val r = runCatching { PyBridge.collectionEntries(key) }.getOrElse { JSONObject().put("error", it.message) }
             withContext(Dispatchers.Main) {
                 loadingEpisodes = false
-                if (r.has("error")) toast("获取列表失败：${r.optString("error")}") else episodeSheet = sheetOf(r)
+                if (r.has("error")) toast("获取列表失败：${r.optString("error")}")
+                else episodeSheet = sheetOf(r).also { it.origin = item.url; it.fromVideo = true; it.platform = item.platform }
             }
         }.invokeOnCompletion { PyBridge.release(key) }
     }
@@ -987,6 +994,32 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         item.options[item.selected].tag + if (DownloadRepo.willBurn(item, item.selected)) DownloadTask.DANMAKU_SUFFIX else ""
 
     fun startDownload(item: VideoItem) = DownloadRepo.enqueue(item, item.selected)
+
+    // ------------------------------------------------------------ 定时下载、追更（Scheduler.kt、Follows.kt）
+
+    /** 正在选定时下载的时间（ScheduleDialog） */
+    var scheduleFor by mutableStateOf<ScheduleAsk?>(null)
+
+    /** 定时下载：按卡片选好的清晰度加入下载列表，先不开始。一次加好几个时跳过下载过的 */
+    fun downloadLater(targets: List<VideoItem>, rule: StartRule) {
+        scheduleFor = null
+        var n = 0
+        var skipped = 0
+        targets.filter { it.state == "ok" }.forEach { item ->
+            if (targets.size > 1 && item.history.any { it.quality == effectiveTag(item) }) { skipped++; return@forEach }
+            if (DownloadRepo.enqueue(item, item.selected, rule = rule)) n++
+        }
+        val label = ClockRules.waitLabel(rule, System.currentTimeMillis())
+        toast(when {
+            n > 0 -> "✓ 已加入 $n 个定时下载：$label" + if (skipped > 0) "（跳过 $skipped 个下载过的）" else ""
+            skipped > 0 -> "这些视频都下载过了"
+            else -> "未重复添加，请查看下载列表"
+        })
+        if (n > 0) follow.afterEnabling()
+    }
+
+    /** 下载页上等着的任务点「现在开始」 */
+    fun startNow(task: DownloadTask) = DownloadRepo.startWaiting(task, byUser = true)
 
     fun retry(task: DownloadTask) = DownloadRepo.retry(task)
     fun cancel(task: DownloadTask) = DownloadRepo.cancel(task)
