@@ -107,7 +107,7 @@ class MainActivity : ComponentActivity() {
         }
         if (intent?.action == Intent.ACTION_SEND) {
             val stream = androidx.core.content.IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()      // 有的 App 分享的是带格式的文字，getStringExtra 拿到的是空
             val isImage = intent.type?.startsWith("image/") == true
             when {
                 // 相册里「分享 → 识别二维码」（清单里的 QrShare 别名）：识别图片里的网盘分享二维码
