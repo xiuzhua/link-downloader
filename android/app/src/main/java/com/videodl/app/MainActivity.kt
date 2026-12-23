@@ -37,13 +37,24 @@ class MainActivity : ComponentActivity() {
         if (!granted) vm.toast("没有通知权限：下载照常进行，但通知栏看不到进度")
     }
 
+    /** 点了下拉栏按钮、桌面快捷方式「粘贴并解析」 */
+    private val paste by lazy {
+        PasteWhenFocused.of(this) { if (it.isBlank()) vm.toast("剪贴板里没有文字，先去 App 里复制链接") else vm.submit(it) }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        paste.focusChanged(hasFocus)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppInit.ensure(this)
         if (!vm.shareTaken) {                       // 转屏时界面会重建，不再解析一遍
             vm.shareTaken = true
-            // 软件在后台被系统关掉过、重新打开：还是上次那个 intent。点通知安装新版本的不再来一遍，不然一打开就弹安装界面
-            if (savedInstanceState == null || intent?.action != AppUpdate.ACTION_INSTALL) handleShare(intent)
+            // 软件在后台被系统关掉过、重新打开：还是上次那个 intent。点通知安装新版本的、点按钮粘贴的不再来一遍，
+            // 不然一打开就弹安装界面，或者把现在剪贴板里不相干的东西拿去解析
+            if (savedInstanceState == null || intent?.action !in setOf(AppUpdate.ACTION_INSTALL, PasteEntry.ACTION)) handleShare(intent)
         }
         // 安卓 13+ 需要用户允许，才能在通知栏显示下载进度
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -78,6 +89,10 @@ class MainActivity : ComponentActivity() {
         if (intent?.action == AppUpdate.ACTION_INSTALL) {           // 点了通知「新版本已经下好」。从最近任务里重新打开的不算
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
             AppUpdate.tapNotice()           // 马上就到 onResume：打开更新窗口，下好了的接着装
+            return
+        }
+        if (intent?.action == PasteEntry.ACTION) {
+            if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) paste.request()
             return
         }
         if (intent?.action == Intent.ACTION_VIEW) {

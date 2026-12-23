@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 长按桌面图标出来的菜单（安卓 7.1 起）。targetPackage 只能写死，要和 build.gradle.kts 的 applicationId 一样 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="paste"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_paste"
+        android:shortcutShortLabel="@string/shortcut_paste"
+        android:shortcutLongLabel="@string/shortcut_paste_long">
+        <intent
+            android:action="com.videodl.app.PASTE"
+            android:targetPackage="com.videodl.app"
+            android:targetClass="com.videodl.app.MainActivity" />
+    </shortcut>
+</shortcuts>

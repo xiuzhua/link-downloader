@@ -251,7 +251,7 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
         Triple("download", "下载", LineIcons.Download) to "清晰度偏好、HDR、字幕、封面、弹幕版、保存位置、内置播放器",
         Triple("pan", "网盘与 Telegram", LineIcons.Folder) to "百度、夸克、123 云盘、PikPak 和 Telegram 账号，网盘下载速度",
         Triple("cloud", "谷歌云盘", LineIcons.CloudUp) to "把下载的文件备份到谷歌云盘",
-        Triple("background", "后台与网站登录", LineIcons.Globe) to "锁屏后继续下载、用移动数据时、导入网站登录信息",
+        Triple("background", "后台与网站登录", LineIcons.Globe) to "锁屏后继续下载、用移动数据时、下拉栏按钮、导入网站登录信息",
         Triple("core", "解析内核", LineIcons.Refresh) to "网站改版解析不了时，在这里更新",
         Triple("help", "新手帮助", LineIcons.Help) to "每个功能怎么用、常见问题、QQ 交流群",
         Triple("about", "关于", LineIcons.Info) to "版本、检查更新、QQ 群、GitHub",
@@ -367,7 +367,10 @@ internal fun SettingsScreen(vm: MainViewModel, chooseAvatar: () -> Unit, back: (
                 SettingsGroup("网盘下载") { PanSettingRows(vm) }
             }
             if (section == "cloud") SettingsGroup { CloudRows(vm) }
-            if (section == "background") SettingsGroup { BackgroundRows(vm) }
+            if (section == "background") {
+                SettingsGroup { BackgroundRows(vm) }
+                SettingsGroup("快捷入口") { PasteEntryRows(vm) }
+            }
             if (section == "core") SettingsGroup { CoreRows(vm) }
             if (section == "help") HelpContent(vm)
             if (section == "about") SettingsGroup {

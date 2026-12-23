@@ -1,6 +1,5 @@
 package com.videodl.app
 
-import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -45,12 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 
-private fun clipboardText(ctx: Context): String {
-    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    return cm.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
-}
-
-// ================================================================ 侧边栏（像 Claude 手机版：打开时占满整个屏幕）
+// ================================================================ 侧边栏（像 Claude 手机版：打开时占满整个屏幕；平板上只占左边一条）
 
 @Composable
 internal fun Drawer(vm: MainViewModel, page: String, onNavigate: (String) -> Unit, onNew: () -> Unit,
@@ -303,7 +297,7 @@ private fun Composer(vm: MainViewModel, focus: FocusRequester) {
         uri?.let { vm.openTorrentFile(it) }
     }
     fun pasteAndParse() {
-        val clip = clipboardText(ctx)
+        val clip = PasteEntry.clipboardText(ctx)
         if (clip.isBlank()) vm.toast("剪贴板里没有文字，先去 App 里复制链接") else vm.submit(clip)
     }
     Surface(shape = RoundedCornerShape(26.dp), color = P.surface, border = BorderStroke(1.dp, P.border), shadowElevation = 3.dp,

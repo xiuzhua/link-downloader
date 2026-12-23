@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 下拉栏按钮「粘贴并解析」：剪贴板（和 LineIcons.Clipboard 同一个轮廓）加一个向下的箭头。系统会自己上色，只认形状 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M7.5,5h9a2,2 0 0 1 2,2v11.5a2,2 0 0 1 -2,2h-9a2,2 0 0 1 -2,-2v-11.5a2,2 0 0 1 2,-2Z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M9,5V4.3a0.8,0.8 0 0 1 0.8,-0.8h4.4a0.8,0.8 0 0 1 0.8,0.8V5" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="1.75" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,9v7.5M9,13.7l3,3l3,-3" />
+</vector>
