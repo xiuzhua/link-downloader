@@ -161,7 +161,7 @@ fun TourDialog(vm: MainViewModel) {
     var i by rememberSaveable { mutableIntStateOf(0) }
     val last = i == pages.lastIndex
     Dialog(onDismissRequest = { vm.finishTour() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxWidth(0.92f), shape = RoundedCornerShape(24.dp), color = P.surface) {
+        Surface(Modifier.widthIn(max = Wide.DIALOG).fillMaxWidth(0.92f), shape = RoundedCornerShape(24.dp), color = P.surface) {
             Column(Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Spark(22.dp)

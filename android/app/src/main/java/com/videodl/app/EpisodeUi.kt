@@ -63,7 +63,7 @@ internal fun EpisodeDialog(sheet: EpisodeSheet, vm: MainViewModel) {
     }
 
     Dialog(onDismissRequest = { vm.episodeSheet = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(P.bg).systemBarsPadding().padding(horizontal = 14.dp)) {
+        Column(Modifier.fillMaxSize().background(P.bg).systemBarsPadding().centerPage().padding(horizontal = 14.dp)) {
             TopBar("选集", { vm.episodeSheet = null })
             val grouped = sheet.episodeCount > 0 && episodes.any { it.group.isNotEmpty() }
             Text("${sheet.kind}：${sheet.title.ifEmpty { "未命名" }}" + when {

@@ -179,7 +179,7 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
         ModalNavigationDrawer(
             drawerState = drawer,
             gesturesEnabled = page == "home" || drawer.isOpen,
-            scrimColor = Color.Transparent,         // 侧边栏占满整个屏幕，不需要遮罩
+            scrimColor = if (Wide.now()) P.scrim else Color.Transparent,         // 手机上侧边栏占满整个屏幕，不需要遮罩；平板上只占一边
             drawerContent = {
                 ScaledText(vm.sideFontScale / 100f) { Drawer(vm, page, onNavigate = ::go, onNew = {
                     vm.newSession()          // 像 Claude 的「新建」：回到首页
@@ -188,7 +188,7 @@ fun App(vm: MainViewModel, activity: ComponentActivity) {
                 }, onSection = openSection, goHome = goHome) }
             },
         ) {
-            Box(Modifier.fillMaxSize().background(P.bg)) {
+            Box(Modifier.fillMaxSize().background(P.bg).centerPage()) {
                 when (page) {
                     "tasks" -> TasksScreen(vm) { page = "home" }
                     "history" -> HistoryScreen(vm, { page = "home" }, goHome)

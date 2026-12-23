@@ -55,7 +55,7 @@ private fun clipboardText(ctx: Context): String {
 @Composable
 internal fun Drawer(vm: MainViewModel, page: String, onNavigate: (String) -> Unit, onNew: () -> Unit,
                    onSection: (Long) -> Unit, goHome: () -> Unit) {
-    Surface(color = P.bg, modifier = Modifier.fillMaxSize()) {
+    Surface(color = P.bg, modifier = if (Wide.now()) Modifier.fillMaxHeight().width(Wide.DRAWER) else Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 14.dp)) {
             Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spark(26.dp)
