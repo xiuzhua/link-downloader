@@ -125,6 +125,7 @@ fun openPanFile(ctx: Context, path: String, vm: MainViewModel) {
     MediaScannerConnection.scanFile(ctx, arrayOf(path), arrayOf(mime)) { _, uri ->
         main.post {
             if (uri == null) { vm.toast("文件在「下载/${path.substringAfter("/Download/")}」"); return@post }
+            if (PlayerActivity.open(ctx, uri, mime, path.substringAfterLast('/').substringBeforeLast('.'))) return@post
             runCatching {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))

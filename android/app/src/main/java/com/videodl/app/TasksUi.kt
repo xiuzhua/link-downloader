@@ -53,7 +53,7 @@ private fun TaskMessage(task: DownloadTask) {
     if (text.isNotEmpty()) Text(text, fontSize = 13.sp, lineHeight = 18.sp, color = if (task.status == TaskStatus.DONE) P.warn else P.text2,
         maxLines = 12, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
     if (task.subHint && task.status == TaskStatus.DONE) Column(Modifier.padding(top = 6.dp)) {
-        Text("字幕存在「${Storage.describeExtra(LocalContext.current, Storage.SUBS_FOLDER)}」文件夹，名字和视频一样（.srt）。用 MX Player、VLC 打开视频，在播放器的字幕菜单里选这个文件就能显示。" +
+        Text("字幕存在「${Storage.describeExtra(LocalContext.current, Storage.SUBS_FOLDER)}」文件夹，名字和视频一样（.srt）。用软件里的播放器打开会自动带上字幕；用 MX Player、VLC 打开的话，在播放器的字幕菜单里选这个文件。" +
             "手机自带的播放器大多不能显示字幕。", fontSize = 13.sp, lineHeight = 19.sp, color = P.text2)
         Text("知道了，不再提示", fontSize = 13.sp, color = P.accent, modifier = Modifier.padding(top = 4.dp)
             .clip(RoundedCornerShape(6.dp)).clickable { task.subHint = false }.padding(vertical = 4.dp))
@@ -108,7 +108,7 @@ internal fun TaskLine(task: DownloadTask, vm: MainViewModel) {
                 task.canSkipExtras -> TextButton(onClick = { vm.cancel(task) }) { Text("跳过附件", color = P.text3) }
                 task.cancellable -> RoundIcon(LineIcons.X, { vm.cancel(task) }, size = 32.dp, iconSize = 17.dp)
                 task.active -> Spacer(Modifier.size(32.dp))
-                task.status == TaskStatus.DONE -> RoundIcon(LineIcons.PlayCircle, { task.savedUri?.let { openUri(ctx, it, task.mime, vm) } },
+                task.status == TaskStatus.DONE -> RoundIcon(LineIcons.PlayCircle, { task.savedUri?.let { openUri(ctx, it, task.mime, vm, task.title) } },
                     size = 32.dp, iconSize = 19.dp, tint = P.ok)
                 else -> RoundIcon(LineIcons.Refresh, { vm.retry(task) }, size = 32.dp, iconSize = 17.dp)
             }
@@ -241,7 +241,7 @@ private fun TaskCard(task: DownloadTask, vm: MainViewModel) {
                 task.active -> {}
                 task.status == TaskStatus.DONE -> {
                     TextButton(onClick = { vm.removeTask(task) }) { Text("移除", color = P.text3) }
-                    PrimaryButton("打开", icon = LineIcons.PlayCircle) { task.savedUri?.let { openUri(ctx, it, task.mime, vm) } }
+                    PrimaryButton("打开", icon = LineIcons.PlayCircle) { task.savedUri?.let { openUri(ctx, it, task.mime, vm, task.title) } }
                 }
                 else -> {
                     TextButton(onClick = { vm.removeTask(task) }) { Text("移除", color = P.text3) }

@@ -244,6 +244,8 @@ dependencies {
     implementation("androidx.media3:media3-transformer:$media3")
     implementation("androidx.media3:media3-effect:$media3")
     implementation("androidx.media3:media3-common:$media3")
+    // 内置播放器（PlayerActivity）。转码库本来就依赖它，写在这里只是为了代码里能用，随包的东西没有变多
+    implementation("androidx.media3:media3-exoplayer:$media3")
     // 后台打开网页找视频（PageFetcher.watch）：让网页组件静音、在播放器的框架里也能自动播放
     implementation("androidx.webkit:webkit:1.14.0")
     // YouTube 的 JS 验证：借用系统 WebView 的 V8 引擎（手机上没有 Node.js）

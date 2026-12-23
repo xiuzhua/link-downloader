@@ -106,7 +106,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-fun openUri(ctx: Context, uri: Uri, mime: String, vm: MainViewModel) {
+/** 打开下载好的文件：视频用内置播放器（设置里能关），别的交给系统 */
+fun openUri(ctx: Context, uri: Uri, mime: String, vm: MainViewModel, title: String = "") {
+    if (PlayerActivity.open(ctx, uri, mime, title)) return
     runCatching {
         ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
     }.onFailure { vm.toast("没有能打开这个文件的应用") }

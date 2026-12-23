@@ -200,7 +200,8 @@ object Notifier {
 
     fun done(ctx: Context, task: DownloadTask) {
         val uri = task.savedUri ?: return
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, task.mime)
+        val view = (if (PlayerLogic.handles(task.mime) && PlayerPrefs.builtin(ctx)) PlayerActivity.intent(ctx, uri, task.mime, task.title)
+            else Intent(Intent.ACTION_VIEW).setDataAndType(uri, task.mime))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         val pi = PendingIntent.getActivity(ctx, task.id.toInt(), view, PendingIntent.FLAG_IMMUTABLE)
         post(ctx, task, NotificationCompat.Builder(ctx, CH_RESULT)
