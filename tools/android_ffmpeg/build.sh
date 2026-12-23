@@ -17,8 +17,7 @@ else                                               # Linux
   HOST=linux-x86_64; EXE=; native() { echo "$1"; }
 fi
 API=24                                  # 和安装包的 minSdk 一致（安卓 7.0）。比它高的话，老手机缺系统函数，运行不了
-# 注意：2.9.2 随包的 libffmpeg.so 是按 API 29 编的（用到 iconv，安卓 9 起才有），重编换掉之前，
-# 安卓 7～8.1 上它启动不了，Ffmpeg.kt 认出来以后改用系统的办法（MediaMuxer）。重编后要同步 build-info.txt 和 notices。
+# 注意：随包的 libffmpeg.so 按 API 24 编，安卓 7.0 起能运行。重编后要同步 build-info.txt 和 notices。
 WORK="$OUT/work"; rm -rf "$WORK"; mkdir -p "$WORK" "$OUT"
 tar -xf "$SRC_TAR" -C "$WORK"
 cd "$WORK"/ffmpeg-*/
