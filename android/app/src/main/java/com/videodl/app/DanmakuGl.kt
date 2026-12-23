@@ -66,7 +66,7 @@ object DanmakuGl {
     private fun encoders(mime: String): List<MediaCodecInfo> =
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, true) } }
-            .sortedBy { if (it.isHardwareAccelerated) 0 else 1 }
+            .sortedBy { if (OldApi.isHardware(it)) 0 else 1 }
 
     private fun videoCaps(info: MediaCodecInfo, mime: String): MediaCodecInfo.VideoCapabilities? =
         runCatching { info.getCapabilitiesForType(mime).videoCapabilities }.getOrNull()
@@ -167,7 +167,7 @@ object DanmakuGl {
             val vc = videoCaps(info, mime)
             fun rates(a: Int, b: Int) = if (vc == null) "?" else
                 runCatching { vc.getSupportedFrameRatesFor(a, b).let { "${it.lower.toInt()}-${it.upper.toInt()} 帧" } }.getOrDefault("不支持")
-            sb.append("${if (mime == AVC) "H.264" else "H.265"} ${info.name}${if (info.isHardwareAccelerated) "（硬件）" else "（软件）"}：")
+            sb.append("${if (mime == AVC) "H.264" else "H.265"} ${info.name}${if (OldApi.isHardware(info)) "（硬件）" else "（软件）"}：")
                 .append("最大 ${vc?.supportedWidths?.upper}x${vc?.supportedHeights?.upper}；")
                 .append("${w}x$h → ${rates(w, h)}；${h}x$w → ${rates(h, w)}；")
                 .append("$want 帧 ${if (vc != null && (supports(vc, w, h, want) || supports(vc, h, w, want))) "可以" else "不行"}，")
@@ -300,28 +300,27 @@ object DanmakuGl {
         }
 
         private fun setupEncoderAndEgl() {
-            val fmt = MediaFormat.createVideoFormat(plan.mime, plan.encW, plan.encH).apply {
+            // full = false：不带 profile / 码率模式 / 优先级 / operating rate（removeKey 要安卓 10，所以重新建一个）
+            fun format(full: Boolean) = MediaFormat.createVideoFormat(plan.mime, plan.encW, plan.encH).apply {
                 setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
                 // 可变码率：画面不动（重复帧）时少用码率，文件小很多
-                if (vbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
+                if (full && vbr) setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)
                 setInteger(MediaFormat.KEY_FRAME_RATE, fps)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                if (!plan.hevc) setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
-                setInteger(MediaFormat.KEY_PRIORITY, 1)          // 不要求实时：尽量快就行
-                setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                if (full) {
+                    if (!plan.hevc) setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileHigh)
+                    setInteger(MediaFormat.KEY_PRIORITY, 1)          // 不要求实时：尽量快就行
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                }
             }
             val enc = MediaCodec.createByCodecName(plan.encoder).also { encoder = it }
             try {
-                enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                enc.configure(format(true), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             } catch (e: Exception) {
                 // 个别编码器不接受 High profile / operating rate：去掉再试
-                fmt.removeKey(MediaFormat.KEY_PROFILE)
-                fmt.removeKey(MediaFormat.KEY_OPERATING_RATE)
-                fmt.removeKey(MediaFormat.KEY_PRIORITY)
-                fmt.removeKey(MediaFormat.KEY_BITRATE_MODE)
                 enc.reset()
-                enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                enc.configure(format(false), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             }
             encInputSurface = enc.createInputSurface()
             enc.start()
@@ -401,19 +400,22 @@ object DanmakuGl {
 
         private fun setupDecoder() {
             val ex = extractor!!
-            val fmt = ex.getTrackFormat(videoIndex)
+            // full = false：不带优先级和 operating rate（removeKey 要安卓 10，所以重新取一份）
+            fun format(full: Boolean) = ex.getTrackFormat(videoIndex).apply {
+                setInteger(MediaFormat.KEY_ROTATION, 0)       // 旋转自己处理
+                if (full) {
+                    setInteger(MediaFormat.KEY_PRIORITY, 1)
+                    setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                }
+            }
+            val fmt = format(true)
             val mime = fmt.getString(MediaFormat.KEY_MIME)!!
-            fmt.setInteger(MediaFormat.KEY_ROTATION, 0)       // 旋转自己处理
-            fmt.setInteger(MediaFormat.KEY_PRIORITY, 1)
-            fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
             val dec = MediaCodec.createDecoderByType(mime).also { decoder = it }
             try {
                 dec.configure(fmt, stSurface, null, 0)
             } catch (e: Exception) {
-                fmt.removeKey(MediaFormat.KEY_OPERATING_RATE)
-                fmt.removeKey(MediaFormat.KEY_PRIORITY)
                 dec.reset()
-                dec.configure(fmt, stSurface, null, 0)
+                dec.configure(format(false), stSurface, null, 0)
             }
             dec.start()
         }

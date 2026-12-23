@@ -1,22 +1,14 @@
 package com.videodl.app
 
+import android.os.Build
 import android.system.Os
 import android.system.OsConstants
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
-import java.nio.file.FileVisitResult
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 
 internal fun DownloadTask.duplicates(other: DownloadTask): Boolean =
     (active || status == TaskStatus.PAUSED && !unsupported) &&
@@ -147,7 +139,8 @@ internal class VideoJobs(base: File) {
     private val created = mutableSetOf<String>()
 
     private fun uuid(value: String) = runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
-    private fun folder(dir: File) = Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)
+    // 文件操作都不跟随链接；安卓 7 没有 java.nio.file，见 Fs
+    private fun folder(dir: File) = Fs.isDirectory(dir)
 
     private fun file(id: String): File {
         require(uuid(id))
@@ -157,7 +150,7 @@ internal class VideoJobs(base: File) {
 
     private fun read(f: File): VideoJob? {
         if (f.extension != "json" || !uuid(f.nameWithoutExtension) ||
-            !Files.isRegularFile(f.toPath(), LinkOption.NOFOLLOW_LINKS) || f.length() !in 1..MAX_ROW) return null
+            !Fs.isRegularFile(f) || f.length() !in 1..MAX_ROW) return null
         return runCatching { VideoJob.parse(JSONObject(f.readText())) }.getOrNull()?.takeIf { it.id == f.nameWithoutExtension }
     }
 
@@ -168,7 +161,7 @@ internal class VideoJobs(base: File) {
 
     private fun checkedFile(job: VideoJob): File {
         val dest = file(job.id)
-        if (Files.exists(dest.toPath(), LinkOption.NOFOLLOW_LINKS))
+        if (Fs.exists(dest))
             check(read(dest)?.created == job.created) { "任务文件已被更换，已保留原件" }
         return dest
     }
@@ -180,20 +173,20 @@ internal class VideoJobs(base: File) {
         val tmp = File.createTempFile("job-", ".tmp", root)
         try {
             FileOutputStream(tmp).use { it.write(bytes); it.fd.sync() }
-            Files.move(tmp.toPath(), dest.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Fs.replace(tmp, dest)
         } finally {
             tmp.delete()
         }
     }
 
     private fun identity(f: File): String {
-        val attrs = Files.readAttributes(f.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        val attrs = Fs.attributes(f)
         check(attrs.isDirectory)
         val marker = File(f, OWNER)
-        check(Files.isRegularFile(marker.toPath(), LinkOption.NOFOLLOW_LINKS) && marker.length() == 36L)
+        check(Fs.isRegularFile(marker) && marker.length() == 36L)
         val stamp = marker.readText()
         check(uuid(stamp))
-        return "${attrs.fileKey() ?: ""}/$stamp"
+        return "${attrs.fileKey ?: ""}/$stamp"
     }
 
     fun fresh(job: VideoJob): VideoJob {
@@ -238,8 +231,7 @@ internal class VideoJobs(base: File) {
             if (parent == null || !folder(parent)) return null
             parent = parent.parentFile
         }
-        val path = file.toPath()
-        val a = Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        val a = Fs.attributes(file)
         if (!a.isDirectory && !a.isRegularFile) return null
         // Android 上即使 Java 没给 fileKey，也能从 lstat 取得设备号、文件号和链接数。
         val stat = runCatching { Os.lstat(file.path) }.getOrNull()
@@ -249,24 +241,26 @@ internal class VideoJobs(base: File) {
                 if (!OsConstants.S_ISDIR(stat.st_mode)) return null
                 "${stat.st_dev}/${stat.st_ino}"
             } else {
-                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L || a.size() != stat.st_size) return null
-                "${stat.st_dev}/${stat.st_ino}/${stat.st_ctim.tv_sec}/${stat.st_ctim.tv_nsec}"
+                if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_nlink != 1L || a.size != stat.st_size) return null
+                // st_ctim 安卓 8.1 才有，更早只有到秒的 st_ctime
+                val ctime = if (Build.VERSION.SDK_INT >= 27) "${stat.st_ctim.tv_sec}/${stat.st_ctim.tv_nsec}" else "${stat.st_ctime}/0"
+                "${stat.st_dev}/${stat.st_ino}/$ctime"
             }
-        } else a.fileKey()?.toString() ?: run {
+        } else a.fileKey?.toString() ?: run {
             // 普通 JVM 也不给文件号时只核对小文件的全文和创建时间，大文件保留。
-            if (a.isDirectory) a.creationTime().toString() else {
-                if (a.size() > 1024 * 1024) return null
-                val data = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readBytes() }
-                "${a.creationTime()}/${MessageDigest.getInstance("SHA-256").digest(data).contentToString()}"
+            if (a.isDirectory) a.creation else {
+                if (a.size > 1024 * 1024) return null
+                val data = Fs.readBytes(file)
+                "${a.creation}/${MessageDigest.getInstance("SHA-256").digest(data).contentToString()}"
             }
         }
         // 处理子文件会改变父目录的时间。目录只核对身份，最后只能删除空目录。
-        val value = if (a.isDirectory) "d/$key" else "f/$key/${a.size()}/${a.lastModifiedTime().to(TimeUnit.NANOSECONDS)}"
+        val value = if (a.isDirectory) "d/$key" else "f/$key/${a.size}/${a.modified}"
         return VideoJob.source(file.relativeTo(work).invariantSeparatorsPath, value)
     }
 
-    private fun members(work: File): List<File> = Files.walk(work.toPath()).use { paths ->
-        paths.iterator().asSequence().map { it.toFile() }.filter { it != work && it != File(work, OWNER) }
+    private fun members(work: File): List<File> = Fs.walk(work) { paths ->
+        paths.filter { it != work && it != File(work, OWNER) }
             .take(MAX_MEMBERS + 1).toList().also { require(it.size <= MAX_MEMBERS) }
     }
 
@@ -311,19 +305,19 @@ internal class VideoJobs(base: File) {
         if (job.work.isEmpty()) return true
         if (active.containsKey(job.id) || !uuid(job.work) || !uuid(job.id)) return false
         val target = File(File(root, job.id), "work-${job.work}")
-        if (!Files.exists(target.toPath(), LinkOption.NOFOLLOW_LINKS)) return true
+        if (!Fs.exists(target)) return true
         val work = owned(job) ?: return false
         return drop(work)
     }
 
     /** 归属标记最后删。中途被打断时，下次启动还能认出这个目录接着清。 */
     private fun drop(work: File): Boolean {
-        val marker = File(work, OWNER).toPath()
-        emptyTree(work.toPath(), keep = marker)
+        val marker = File(work, OWNER)
+        Fs.emptyTree(work, keep = marker)
         if (hasData(work)) return false
         return runCatching {
-            Files.deleteIfExists(marker)
-            Files.delete(work.toPath())
+            Fs.deleteIfExists(marker)
+            Fs.delete(work)
             work.parentFile?.delete() // 仅空目录
         }.isSuccess
     }
@@ -340,7 +334,7 @@ internal class VideoJobs(base: File) {
             if (!uuid(id) || !folder(dir) || active.containsKey(id)) continue
             val record = File(root, "$id.json")
             val row = read(record)
-            if (row == null && Files.exists(record.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
+            if (row == null && Fs.exists(record)) continue
             for (work in dir.listFiles().orEmpty()) {
                 val name = work.name.removePrefix("work-")
                 if (name == work.name || !uuid(name) || name == row?.work || name in created || !folder(work)) continue
@@ -354,7 +348,7 @@ internal class VideoJobs(base: File) {
 
     fun forget(job: VideoJob) {
         active.remove(job.id)
-        Files.deleteIfExists(checkedFile(job).toPath())
+        Fs.deleteIfExists(checkedFile(job))
     }
 
     fun hasData(work: File) = work.list()?.any { it != OWNER } != false
@@ -366,25 +360,6 @@ internal class VideoJobs(base: File) {
     }
 }
 
-/** 删掉目录里的全部内容，不跟随链接。个别文件删不掉时继续删其余的。 */
-private fun emptyTree(top: Path, keep: Path? = null) {
-    runCatching {
-        Files.walkFileTree(top, object : SimpleFileVisitor<Path>() {
-            override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                if (file != keep) runCatching { Files.delete(file) }
-                return FileVisitResult.CONTINUE
-            }
-
-            override fun visitFileFailed(file: Path, exc: IOException) = FileVisitResult.CONTINUE
-
-            override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
-                if (dir != top) runCatching { Files.delete(dir) }
-                return FileVisitResult.CONTINUE
-            }
-        })
-    }
-}
-
 /**
  * 2.9.0 及更早的版本把视频的临时文件放在缓存目录的 dl 里，每次启动清一次（清之前改名为 dl_old_时间）。
  * 现在不再用这个位置，升级后留下的照旧清掉。
@@ -392,8 +367,8 @@ private fun emptyTree(top: Path, keep: Path? = null) {
 internal fun clearLegacyVideoCache(cache: File) {
     val old = Regex("dl(_old_[0-9]+)?")
     for (dir in cache.listFiles().orEmpty()) {
-        if (!old.matches(dir.name) || !Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
-        emptyTree(dir.toPath())
-        runCatching { Files.delete(dir.toPath()) }
+        if (!old.matches(dir.name) || !Fs.isDirectory(dir)) continue
+        Fs.emptyTree(dir)
+        runCatching { Fs.delete(dir) }
     }
 }

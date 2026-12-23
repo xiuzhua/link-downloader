@@ -146,7 +146,7 @@ object GifMaker {
             fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             // 动图很小，用系统自带的软件解码器就够快，也最规矩（有的硬件解码器给出来的画面排列特殊，读不了）
             val software = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { c ->
-                !c.isEncoder && c.isSoftwareOnly && c.supportedTypes.any { it.equals(mime, true) } &&
+                !c.isEncoder && OldApi.isSoftwareOnly(c) && c.supportedTypes.any { it.equals(mime, true) } &&
                     runCatching { c.getCapabilitiesForType(mime).isFormatSupported(fmt) }.getOrDefault(false)
             }
             val c = (if (software != null) MediaCodec.createByCodecName(software.name) else MediaCodec.createDecoderByType(mime))

@@ -420,6 +420,7 @@ class TgModel(private val vm: MainViewModel, private val app: Application) {
         val picked = s.picked()
         if (picked.isEmpty()) { vm.toast("还没有勾选要下载的文件"); return }
         val dir = File(s.saveDir.ifEmpty { File(root(), safeDirName(s.title)).path })
+        if (Storage.engineNeedsPermission(app)) { vm.toast(Storage.NO_PERMISSION); return }      // 安卓 10 及以下：引擎直接写文件要存储权限
         if (!dir.isDirectory && !dir.mkdirs()) {
             vm.toast("没法写入「下载/${Storage.FOLDER}/Telegram」：请在系统设置里允许本应用使用存储空间")
             return

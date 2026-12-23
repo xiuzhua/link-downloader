@@ -115,7 +115,12 @@ object AppFonts {
     @OptIn(ExperimentalTextApi::class)
     fun fromFile(f: File): FontFamily? {
         if (!f.isFile || f.length() == 0L) return null
-        if (runCatching { android.graphics.Typeface.Builder(f).build() }.getOrNull() == null) return null
+        // Typeface.Builder 要安卓 8；以前用 createFromFile 试读（读不了会抛异常）
+        val ok = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 26) android.graphics.Typeface.Builder(f).build()
+            else android.graphics.Typeface.createFromFile(f)
+        }.getOrNull()
+        if (ok == null) return null
         return runCatching {
             FontFamily(listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold).map { w ->
                 Font(f, w, variationSettings = FontVariation.Settings(FontVariation.weight(w.weight)))

@@ -1,14 +1,10 @@
 package com.videodl.app
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.media.MediaScannerConnection
-import android.net.Uri
-import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -579,13 +575,7 @@ private fun PanFileRow(t: PanTask, vm: MainViewModel, ctx: Context) {
 // ================================================================ 扫码登录 / 凭证 / 验证码
 
 private fun saveQr(ctx: Context, png: ByteArray, name: String): Boolean = runCatching {
-    val values = ContentValues().apply {
-        put(MediaStore.MediaColumns.DISPLAY_NAME, "$name-登录二维码-${System.currentTimeMillis() / 1000}.png")
-        put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
-        put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/${Storage.FOLDER}")
-    }
-    val uri: Uri = ctx.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
-    ctx.contentResolver.openOutputStream(uri)!!.use { it.write(png) }
+    Storage.saveSmallImage(ctx, "$name-登录二维码-${System.currentTimeMillis() / 1000}.png", "image/png") { it.write(png) }
     true
 }.getOrDefault(false)
 
@@ -635,8 +625,10 @@ fun PanLoginDialog(l: PanLogin, vm: MainViewModel) {
         confirmButton = {
             if (l.expired) TextButton(onClick = { vm.pan.requestQr(l) }) { Text("刷新二维码", color = P.accent) }
             else TextButton(enabled = l.png != null, onClick = {
-                val ok = l.png?.let { saveQr(ctx, it, l.name) } ?: false
-                vm.toast(if (ok) "✓ 已保存到相册「图片/${Storage.FOLDER}」，去${l.name} App 扫一扫里选这张图" else "保存失败，可以直接截屏")
+                val noPerm = Storage.needsLegacyPermission(ctx)
+                val ok = !noPerm && l.png?.let { saveQr(ctx, it, l.name) } ?: false
+                vm.toast(if (ok) "✓ 已保存到相册「图片/${Storage.FOLDER}」，去${l.name} App 扫一扫里选这张图"
+                         else if (noPerm) "${Storage.NO_PERMISSION}，或者直接截屏" else "保存失败，可以直接截屏")
             }) { Text("保存二维码", color = P.accent) }
         },
         dismissButton = { TextButton(onClick = { vm.pan.login = null }) { Text("取消", color = P.text2) } })

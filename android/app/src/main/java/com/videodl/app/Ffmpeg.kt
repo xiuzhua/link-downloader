@@ -4,7 +4,6 @@ import android.content.Context
 import android.util.Log
 import java.io.File
 import java.util.concurrent.CancellationException
-import java.util.concurrent.TimeUnit
 
 /**
  * 随包的 FFmpeg（libffmpeg.so，其实是个可执行文件，和网盘引擎一样装在 nativeLibraryDir；怎么编的见 tools/android_ffmpeg）。
@@ -93,6 +92,11 @@ object Ffmpeg {
             try {
                 val text = p.inputStream.bufferedReader().use { it.readText() }       // 没给输出文件：打印完轨道就退出
                 p.waitFor()
+                // 系统缺它要用的函数（编译时的安卓版本比这台手机新）：以后都不用了，交给系统的办法
+                if ("CANNOT LINK EXECUTABLE" in text) {
+                    Log.w(TAG, "这台手机运行不了随包的 FFmpeg：" + text.take(300))
+                    exe = null
+                }
                 text.takeIf { "Stream #0:" in it }
             } finally {
                 p.destroy()
@@ -107,15 +111,15 @@ object Ffmpeg {
         val steps = File(out.path + ".ffprog")       // 它干到哪了：每半秒往这里添一段
         val began = System.currentTimeMillis()
         val proc = try {
-            ProcessBuilder(listOf(bin.path, "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-progress", steps.path, "-y") +
-                args + out.path).redirectErrorStream(true).redirectOutput(log).start()
+            OldApi.startLogged(ProcessBuilder(listOf(bin.path, "-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-progress", steps.path, "-y") +
+                args + out.path).redirectErrorStream(true), log)
         } catch (e: Exception) {
             Log.w(TAG, "FFmpeg 启动不了", e)
             log.delete()
             return false
         }
         try {
-            while (!proc.waitFor(200, TimeUnit.MILLISECONDS)) {
+            while (!OldApi.waitFor(proc, 200)) {
                 if (isCancelled()) throw CancellationException("已取消")
                 // 进度没动也照报：最后挪索引那一步靠这个接着倒数
                 watch.report(fraction(tail(steps), watch.seconds, watch.bytes) * (if (watch.tail) 1 - TAIL else 1f))
@@ -130,9 +134,10 @@ object Ffmpeg {
             }
             return ok
         } finally {
-            if (proc.isAlive) {              // 取消了，或者等的时候线程被打断
-                proc.destroyForcibly()
-                runCatching { proc.waitFor(5, TimeUnit.SECONDS) }
+            // isAlive / destroyForcibly / waitFor(超时) 安卓 8 才有，见 OldApi
+            if (OldApi.isAlive(proc)) {      // 取消了，或者等的时候线程被打断
+                OldApi.destroyForcibly(proc)
+                runCatching { OldApi.waitFor(proc, 5000) }
             }
             log.delete()
             steps.delete()

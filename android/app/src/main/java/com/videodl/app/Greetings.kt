@@ -1,7 +1,7 @@
 package com.videodl.app
 
-import java.time.LocalDate
-import java.time.LocalDateTime
+import java.util.Calendar
+import java.util.Locale
 
 /**
  * 首页问候语（像 Claude 应用那样）：按系统时间、星期几、节日随机挑一句。
@@ -51,10 +51,29 @@ object Greetings {
         if (name.isNotEmpty()) t.replace("{n}", name)
         else t.replace("，{n}", "").replace("{n}，", "").replace("{n}", "").trim('，')
 
-    private fun period(now: LocalDateTime) = periods.first { now.hour >= it.from && now.hour < it.to }
+    // 不用 java.time：安卓 8 以前没有。日期换成「从 1970-01-01 起第几天」来比较
+    private class Now(val year: Int, val month: Int, val day: Int, val hour: Int, val weekday: Int)   // weekday：0 = 周一
 
-    private fun weekday(now: LocalDateTime): List<String> {
-        val d = now.dayOfWeek.value - 1          // 0 = 周一
+    private fun read(c: Calendar) = Now(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1,
+        c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.HOUR_OF_DAY), (c.get(Calendar.DAY_OF_WEEK) + 5) % 7)
+
+    /** 公历年月日 → 从 1970-01-01 起第几天 */
+    private fun epochDay(y0: Int, m: Int, d: Int): Long {
+        val y = if (m <= 2) y0 - 1 else y0
+        val era = Math.floorDiv(y, 400)
+        val yoe = y - era * 400
+        val doy = (153 * (if (m > 2) m - 3 else m + 9) + 2) / 5 + d - 1
+        val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        return era * 146097L + doe - 719468
+    }
+
+    /** 「2026-02-17」→ 第几天 */
+    private fun epochDay(s: String): Long = s.split('-').let { epochDay(it[0].toInt(), it[1].toInt(), it[2].toInt()) }
+
+    private fun period(now: Now) = periods.first { now.hour >= it.from && now.hour < it.to }
+
+    private fun weekday(now: Now): List<String> {
+        val d = now.weekday                      // 0 = 周一
         val out = mutableListOf("周${WEEK[d]}快乐，{n}", if (d < 6) "星期${WEEK[d]}快乐，{n}" else "星期天快乐，{n}")
         when {
             d == 0 -> out += "新的一周，加油，{n}"
@@ -64,27 +83,31 @@ object Greetings {
         return out
     }
 
-    private fun holidays(now: LocalDateTime): List<String> {
-        val today = now.toLocalDate()
+    private fun holidays(now: Now): List<String> {
+        val today = epochDay(now.year, now.month, now.day)
         val out = mutableListOf<String>()
         for ((md, days, texts) in fixed) {
-            val start = LocalDate.of(today.year, md.first, md.second)
-            if (!today.isBefore(start) && today.isBefore(start.plusDays(days.toLong()))) out += texts
+            val start = epochDay(now.year, md.first, md.second)
+            if (today >= start && today < start + days) out += texts
         }
         for ((fest, dates) in lunar) for (s in dates) {
-            val d0 = LocalDate.parse(s)
-            if (fest == "春节" && today == d0.minusDays(1)) out += lunarText.getValue("除夕")
-            else if (!today.isBefore(d0) && today.isBefore(d0.plusDays(if (fest == "春节") 7 else 1))) out += lunarText.getValue(fest)
+            val d0 = epochDay(s)
+            if (fest == "春节" && today == d0 - 1) out += lunarText.getValue("除夕")
+            else if (today >= d0 && today < d0 + (if (fest == "春节") 7 else 1)) out += lunarText.getValue(fest)
         }
         return out
     }
 
     /** 时间段标识（日期 + 时段）：变了就该换一句。 */
-    fun slot(now: LocalDateTime = LocalDateTime.now()) = "${now.toLocalDate()}-${period(now).id}"
+    fun slot(c: Calendar = Calendar.getInstance()): String {
+        val now = read(c)
+        return String.format(Locale.ROOT, "%04d-%02d-%02d-%s", now.year, now.month, now.day, period(now).id)
+    }
 
     private var last = ""
 
-    fun pick(name: String, now: LocalDateTime = LocalDateTime.now()): String {
+    fun pick(name: String, c: Calendar = Calendar.getInstance()): String {
+        val now = read(c)
         val n = name.trim()
         val holiday = holidays(now)
         val pool = if (holiday.isNotEmpty() && Math.random() < 0.7) holiday

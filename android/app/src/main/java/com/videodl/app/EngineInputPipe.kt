@@ -1,5 +1,6 @@
 package com.videodl.app
 
+import android.os.Build
 import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.Os
@@ -13,8 +14,14 @@ import java.util.UUID
  * 默认的 Process.outputStream 写满时可以永久阻塞，线程中断也不能保证叫醒它。
  * 给子进程的标准输入接一条应用私有 FIFO，只有写端非阻塞，读取方式和原协议不变。
  * 子进程启动后立即去掉目录项。仅在设备不支持这种管道时退回原标准输入。
+ * ProcessBuilder.redirectInput 安卓 8 才有、OsConstants.O_CLOEXEC 安卓 8.1 才有：更早的手机接不上 FIFO，
+ * 直接用原标准输入（EnginePipe 的定时器照样兜底）。
  */
 internal fun startEngineProcess(pb: ProcessBuilder, dir: File): Pair<Process, EnginePipe> {
+    if (Build.VERSION.SDK_INT < 27) {
+        val p = pb.start()          // 默认就是管道
+        return p to EnginePipe(p.outputStream, SystemClock::elapsedRealtime)
+    }
     val path = File(dir, ".stdin-" + UUID.randomUUID())
     val flags = OsConstants.O_NONBLOCK or OsConstants.O_CLOEXEC or OsConstants.O_NOFOLLOW
     var reader: FileDescriptor? = null

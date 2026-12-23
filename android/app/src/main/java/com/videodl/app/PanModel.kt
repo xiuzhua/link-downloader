@@ -667,6 +667,7 @@ class PanModel(private val vm: MainViewModel, private val app: Application) {
         if (s.note.isNotEmpty()) { vm.toast(s.note); return }
         if (s.stageBlocked) { vm.toast(s.stage); return }
         val dir = File(saveDir(s.provider))
+        if (Storage.engineNeedsPermission(app)) { vm.toast(Storage.NO_PERMISSION); return }      // 安卓 10 及以下：引擎直接写文件要存储权限
         if (!dir.isDirectory && !dir.mkdirs()) {
             vm.toast("没法写入「下载/${Storage.FOLDER}/网盘」：请在系统设置里允许本应用使用存储空间")
             return

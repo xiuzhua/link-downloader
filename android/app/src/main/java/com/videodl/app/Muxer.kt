@@ -244,7 +244,8 @@ object Muxer {
                     if (i < 0) break
                     val mine = byTrack[i]
                     if (mine == null) {
-                        readBytes += one.sampleSize.coerceAtLeast(0L)
+                        // getSampleSize 安卓 9 才有：更早的手机跳过的这点不算进进度
+                        if (Build.VERSION.SDK_INT >= 28) readBytes += one.sampleSize.coerceAtLeast(0L)
                         one.advance()
                         continue
                     }

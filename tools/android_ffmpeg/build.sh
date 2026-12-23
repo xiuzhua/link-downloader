@@ -10,7 +10,9 @@
 # 输出：<输出目录>/libffmpeg.so 和 build-info.txt（版本、配置、编译器、摘要）。
 set -euo pipefail
 SRC_TAR=$(cygpath -u "$1"); NDK=$(cygpath -m "$2"); OUT=$(cygpath -u "$3")
-API=29                                  # 和安装包的 minSdk 一致
+API=24                                  # 和安装包的 minSdk 一致（安卓 7.0）。比它高的话，老手机缺系统函数，运行不了
+# 注意：2.9.2 随包的 libffmpeg.so 是按 API 29 编的（用到 iconv，安卓 9 起才有），重编换掉之前，
+# 安卓 7～8.1 上它启动不了，Ffmpeg.kt 认出来以后改用系统的办法（MediaMuxer）。重编后要同步 build-info.txt 和 notices。
 WORK="$OUT/work"; rm -rf "$WORK"; mkdir -p "$WORK" "$OUT"
 tar -xf "$SRC_TAR" -C "$WORK"
 cd "$WORK"/ffmpeg-*/
@@ -24,7 +26,7 @@ CONFIG=(
   --extra-cflags="-fPIE -ffunction-sections -fdata-sections"
   --extra-ldflags="-pie -Wl,--gc-sections -Wl,-z,max-page-size=16384"
   --disable-shared --enable-static --enable-pic --enable-small --disable-debug --disable-doc
-  --disable-autodetect --disable-network --disable-everything
+  --disable-autodetect --disable-network --disable-everything --disable-iconv
   --disable-ffplay --disable-ffprobe --disable-avdevice --disable-swscale
   --enable-ffmpeg
   --enable-protocol=file,pipe

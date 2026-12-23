@@ -310,7 +310,8 @@ object PanEngine {
         } finally {
             // 输出管道已断，即使进程仍在等输入，也要通知界面。关闭输入让引擎按正常路径存盘。
             pipe.close()
-            val code = runCatching { if (p.waitFor(2, TimeUnit.SECONDS)) p.exitValue() else -1 }.getOrDefault(-1)
+            // waitFor(超时) 安卓 8 才有，见 OldApi
+            val code = runCatching { if (OldApi.waitFor(p, 2000)) p.exitValue() else -1 }.getOrDefault(-1)
             main.post { onExit(p, code) }
         }
     }

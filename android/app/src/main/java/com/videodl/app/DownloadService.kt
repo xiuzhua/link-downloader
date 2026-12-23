@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -70,10 +71,10 @@ class DownloadService : Service() {
         AppInit.ensure(this)
         Notifier.ensureChannels(this)
         // 安卓 15 起，dataSync 类型的前台服务在后台一天最多跑 6 小时，到点系统会让软件闪退（挂机下大种子、等 Wi-Fi 时会碰到）。
-        // specialUse 没有这个限制，安卓 14 才有
+        // specialUse 没有这个限制，安卓 14 才有。带类型的 startForeground 要安卓 10：ServiceCompat 在老系统上不带类型
         val notification = Notifier.progress(this, DownloadRepo.activeTasks)
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        if (!tryForeground { startForeground(ONGOING_ID, notification, type) }) {
+        if (!tryForeground { ServiceCompat.startForeground(this, ONGOING_ID, notification, type) }) {
             stopSelf()
             return
         }
@@ -82,7 +83,9 @@ class DownloadService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "videodl:download").apply { setReferenceCounted(false) }
         val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
         @Suppress("DEPRECATION")
-        wifiLocks = listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WifiManager.WIFI_MODE_FULL_LOW_LATENCY).mapNotNull { mode ->
+        val modes = if (Build.VERSION.SDK_INT >= 29) listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF, WifiManager.WIFI_MODE_FULL_LOW_LATENCY)
+                    else listOf(WifiManager.WIFI_MODE_FULL_HIGH_PERF)       // 低延迟锁安卓 10 才有
+        wifiLocks = modes.mapNotNull { mode ->
             runCatching { wifi.createWifiLock(mode, "videodl:download:$mode").apply { setReferenceCounted(false) } }.getOrNull()
         }
         job = scope.launch {
@@ -136,6 +139,7 @@ object Notifier {
     private const val CH_RESULT = "result"
 
     fun ensureChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 26) return          // 安卓 8 以前没有通知渠道（NotificationCompat 会忽略渠道名）
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_PROGRESS, "下载进度", NotificationManager.IMPORTANCE_LOW)
             .apply { description = "正在下载时的进度"; setShowBadge(false) })
@@ -202,7 +206,8 @@ object Notifier {
         val uri = task.savedUri ?: return
         val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, task.mime)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pi = PendingIntent.getActivity(ctx, task.id.toInt(), view, PendingIntent.FLAG_IMMUTABLE)
+        // 安卓 7～9 媒体库没登记上时是 file:// 地址，不能交给别的 App（会抛 FileUriExposedException）：点通知打开本软件
+        val pi = runCatching { PendingIntent.getActivity(ctx, task.id.toInt(), view, PendingIntent.FLAG_IMMUTABLE) }.getOrElse { openApp(ctx) }
         post(ctx, task, NotificationCompat.Builder(ctx, CH_RESULT)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle("下载完成 · ${task.tag}")
@@ -222,9 +227,13 @@ object Notifier {
 
     private const val METERED_ID = 9001
 
-    private fun meteredContinue(ctx: Context): PendingIntent = PendingIntent.getForegroundService(
-        ctx, 9001, Intent(ctx, DownloadService::class.java).setAction(DownloadService.ACTION_METERED_CONTINUE),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun meteredContinue(ctx: Context): PendingIntent {
+        val i = Intent(ctx, DownloadService::class.java).setAction(DownloadService.ACTION_METERED_CONTINUE)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        // 安卓 8 以前没有 getForegroundService，普通的 getService 就能启动
+        return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(ctx, 9001, i, flags)
+               else PendingIntent.getService(ctx, 9001, i, flags)
+    }
 
     /** 流量保护把下载暂停了：提醒一次（App 在后台时也能看到），可以直接点「继续用流量下载」 */
     fun metered(ctx: Context, remaining: Long) {

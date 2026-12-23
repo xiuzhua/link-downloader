@@ -37,6 +37,10 @@ class MainActivity : ComponentActivity() {
         if (!granted) vm.toast("没有通知权限：下载照常进行，但通知栏看不到进度")
     }
 
+    private val askStorage = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (!granted) vm.toast("没有存储权限：下载的文件存不进手机，请在系统设置里允许本应用访问存储")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppInit.ensure(this)
@@ -49,6 +53,10 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        // 安卓 7–9 要存储权限才能把文件存进「下载」「图片」文件夹（转屏重建时不再问）
+        if (savedInstanceState == null && Storage.needsLegacyPermission(this)) {
+            askStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
         setContent { App(vm, this) }
     }

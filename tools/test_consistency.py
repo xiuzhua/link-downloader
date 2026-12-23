@@ -892,6 +892,20 @@ class VersionTest(unittest.TestCase):
         self.assertIn('ndkVersion = ', self.gradle)
         self.assertIn('ndk/$ndkVersion', self.gradle)
 
+    def test_android_min_sdk(self):
+        """安卓 7.0 起能装：随包的网盘引擎和 FFmpeg 都按 minSdk 编译，老手机上才不缺系统函数；帮助里写的版本也一致"""
+        sdk = one(r'^\s*minSdk = (\d+)', self.gradle, 'minSdk')
+        self.assertEqual(sdk, '24')
+        self.assertEqual(one(r'aarch64-linux-android(\d+)-clang', self.gradle, '网盘引擎的编译器'), sdk)
+        script = read(ROOT, 'tools', 'android_ffmpeg', 'build.sh')
+        self.assertEqual(one(r'^API=(\d+)', script, 'FFmpeg 的 API'), sdk)
+        self.assertIn('--disable-iconv', script)       # iconv 安卓 9 才有
+        self.assertIn('tools:overrideLibrary="androidx.javascriptengine"',
+                      read(ROOT, 'android', 'app', 'src', 'main', 'AndroidManifest.xml'))
+        for text in (read(ROOT, 'README.md'), read(APP, 'help_guide.py')):
+            self.assertIn('7.0 或更新', text)
+            self.assertNotIn('Android 10 或更新', text)
+
     def test_android_engine_storage(self):
         """保留安卓 DNS 所需的 cgo，同时排除未确认许可的旧 SQLite 适配层。"""
         import release_check

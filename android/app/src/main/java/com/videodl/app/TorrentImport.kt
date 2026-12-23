@@ -9,9 +9,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
-import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
@@ -31,13 +28,13 @@ internal suspend fun importTorrent(dir: File, name: String, knownSize: Long?, op
                                    submit: (String) -> Unit) {
     if (knownSize != null && knownSize > limit) throw TorrentTooLarge()
     coroutineContext.ensureActive()
-    check(dir.mkdirs() || Files.isDirectory(dir.toPath(), NOFOLLOW_LINKS))
+    check(dir.mkdirs() || Fs.isDirectory(dir))        // 不跟随链接；安卓 7 没有 java.nio.file，见 Fs
     val file = File(dir, "$name-${UUID.randomUUID()}.torrent")
     var created: Pair<Long, Long>? = null
     var submitted = false
     try {
         open().use { input ->
-            Files.newOutputStream(file.toPath(), CREATE_NEW).use { out ->
+            Fs.createNew(file).use { out ->
                 created = identity(file)
                 // 文件提供方可能不报大小或报小了。最多多读一个字节判断超限，不把它写进缓存。
                 val buf = ByteArray(65536)

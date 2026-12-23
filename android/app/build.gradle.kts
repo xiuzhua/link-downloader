@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "com.videodl.app"
-        minSdk = 29                 // Android 10+：可以免权限写入「下载」文件夹
+        minSdk = 24                 // Android 7.0+（Chaquopy 和 Python 3.13 最低也是 24）。7～9 存文件要存储权限，见 Storage.saveLegacy
         targetSdk = 36
         versionCode = 24
         versionName = "2.9.2"
@@ -112,7 +112,8 @@ val buildPanEngine = tasks.register<Exec>("buildPanEngine") {
     inputs.property("ndkVersion", ndkVersion)
     val windows = System.getProperty("os.name").lowercase().contains("windows")
     val host = if (windows) "windows-x86_64" else if (System.getProperty("os.name").lowercase().contains("mac")) "darwin-x86_64" else "linux-x86_64"
-    val clang = File(ndk, "toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android29-clang" + if (windows) ".cmd" else "")
+    // 按 minSdk 编译：用更高的版本编出来的，在老手机上会缺系统函数，运行不了
+    val clang = File(ndk, "toolchains/llvm/prebuilt/$host/bin/aarch64-linux-android24-clang" + if (windows) ".cmd" else "")
     workingDir = panDir
     environment("GOOS", "android")
     environment("GOARCH", "arm64")

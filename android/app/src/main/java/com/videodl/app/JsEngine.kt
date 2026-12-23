@@ -2,6 +2,7 @@ package com.videodl.app
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.javascriptengine.IsolateStartupParameters
 import androidx.javascriptengine.JavaScriptSandbox
@@ -22,23 +23,27 @@ object JsEngine {
 
     fun attach(ctx: Context) { app = ctx.applicationContext }
 
-    /** 系统 WebView 是否支持（太旧的 WebView 不支持） */
+    /** 系统 WebView 是否支持（太旧的 WebView 不支持；这个库要安卓 8 起，安卓 7 上一律当不支持） */
     @JvmStatic
-    fun available(): Boolean = runCatching { JavaScriptSandbox.isSupported() }.getOrDefault(false)
+    fun available(): Boolean = Build.VERSION.SDK_INT >= 26 && runCatching { JavaScriptSandbox.isSupported() }.getOrDefault(false)
 
     /** 执行一段脚本，返回最后一个表达式的值（字符串）。 */
     @JvmStatic
     @Synchronized
-    fun evaluate(code: String): String = try {
-        run(code)
-    } catch (e: Exception) {
-        // 沙盒进程可能被系统回收：重建一次再试
-        sandbox?.let { runCatching { it.close() } }
-        sandbox = null
-        run(code)
+    fun evaluate(code: String): String {
+        if (Build.VERSION.SDK_INT < 26) throw IllegalStateException("安卓 8 以前用不了系统 V8")      // available() 是 false，不会走到这里
+        return try {
+            run(code)
+        } catch (e: Exception) {
+            // 沙盒进程可能被系统回收：重建一次再试
+            sandbox?.let { runCatching { it.close() } }
+            sandbox = null
+            run(code)
+        }
     }
 
     private fun run(code: String): String {
+        if (Build.VERSION.SDK_INT < 26) throw IllegalStateException("安卓 8 以前用不了系统 V8")
         val sb = sandbox ?: JavaScriptSandbox.createConnectedInstanceAsync(app).get(30, TimeUnit.SECONDS)
             .also { sandbox = it }
         val params = IsolateStartupParameters()
